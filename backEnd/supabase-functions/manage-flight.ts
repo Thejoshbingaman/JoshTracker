@@ -5,7 +5,7 @@
 //   {"add": {"flightNumber": "WN1234", "date": "2026-11-20", "origin": "BWI"}, "replaces": 12}
 //                                                  add a flight by hand (looked up like a calendar flight).
 //                                                  "replaces" (optional) removes the old flight at the same time.
-// Only Josh (ADMIN_USER_ID) can use it.
+//   "traveler": "josh" or "arc" (in "add"). Josh can add and fix anyone's flights. Arc can add and fix her own.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
@@ -16,7 +16,7 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const reply = (body: any, status = 200) => Response.json(body, { status, headers: cors });
 
 // Look up the flight on AeroDataBox (the same lookup the calendar sync uses) and save it
-async function addFlight(flightNumber: string, date: string, origin: string) {
+async function addFlight(flightNumber: string, date: string, origin: string, traveler: string) {
   const res = await fetch(`https://aerodatabox.p.rapidapi.com/flights/number/${flightNumber}/${date}`, {
     headers: {
       "X-RapidAPI-Key": Deno.env.get("AERODATABOX_API_KEY")!,
@@ -54,9 +54,10 @@ async function addFlight(flightNumber: string, date: string, origin: string) {
     airline: seg.airline?.name || null,
     lastUpdatedUtc: seg.lastUpdatedUtc,
     manual: true,       // the calendar sync never removes it
+    traveler,           // whose flight: "josh" or "arc"
     hidden: false,
   };
-  const { data, error } = await admin.from("flights").upsert(row, { onConflict: "flightNumber,date" }).select("id").single();
+  const { data, error } = await admin.from("flights").upsert(row, { onConflict: "flightNumber,date,traveler" }).select("id").single();
   if (error) throw new Error("Database error: " + error.message);
   return { id: data.id, route: `${row.origin} → ${row.destination}` };
 }
@@ -66,17 +67,27 @@ Deno.serve(async (req) => {
   try {
     const token = (req.headers.get("Authorization") || "").replace("Bearer ", "");
     const { data: { user } } = await admin.auth.getUser(token);
-    if (!user || user.id !== Deno.env.get("ADMIN_USER_ID")) return reply({ ok: false, error: "Only Josh can change flights" }, 403);
+    if (!user || user.app_metadata?.role === "family") return reply({ ok: false, error: "Not available" }, 403);
+    const isJosh = user.id === Deno.env.get("ADMIN_USER_ID");
+    // Arc may only touch her own flights
+    const herFlight = async (id: any) => {
+      const { data } = await admin.from("flights").select("traveler").eq("id", id).maybeSingle();
+      return data?.traveler === "arc";
+    };
 
     let body: any = {};
     try { body = await req.json(); } catch { /* no body */ }
 
+    if ((body.hideStay || body.unhideStay) && !isJosh) return reply({ ok: false, error: "Only Josh can change hotel stays" }, 403);
     if (body.hideStay || body.unhideStay) {
       const { error } = await admin.from("stays").update({ hidden: !!body.hideStay }).eq("id", body.hideStay || body.unhideStay);
       if (error) return reply({ ok: false, error: error.message }, 400);
       return reply({ ok: true });
     }
 
+    if ((body.hide || body.unhide) && !isJosh && !(await herFlight(body.hide || body.unhide))) {
+      return reply({ ok: false, error: "You can only change your own flights" }, 403);
+    }
     if (body.hide || body.unhide) {
       const { error } = await admin.from("flights").update({ hidden: !!body.hide }).eq("id", body.hide || body.unhide);
       if (error) return reply({ ok: false, error: error.message }, 400);
@@ -90,7 +101,11 @@ Deno.serve(async (req) => {
       if (!/^[A-Z0-9]{2}\d{1,4}$/.test(flightNumber)) return reply({ ok: false, error: "Flight number looks wrong. Example: WN1234" }, 400);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply({ ok: false, error: "Pick a date" }, 400);
       if (origin && !/^[A-Z]{3}$/.test(origin)) return reply({ ok: false, error: "Airport should be 3 letters. Example: BWI" }, 400);
-      const saved = await addFlight(flightNumber, date, origin);
+      const traveler = isJosh ? (body.add.traveler === "arc" ? "arc" : "josh") : "arc";
+      if (body.replaces && !isJosh && !(await herFlight(body.replaces))) {
+        return reply({ ok: false, error: "You can only change your own flights" }, 403);
+      }
+      const saved = await addFlight(flightNumber, date, origin, traveler);
       if (body.replaces && String(body.replaces) !== String(saved.id)) {
         await admin.from("flights").update({ hidden: true }).eq("id", body.replaces);
       }

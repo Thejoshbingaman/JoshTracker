@@ -120,6 +120,77 @@ Deno.serve(async (req) => {
       return Response.json({ ok: true, sent }, { headers: cors });
     }
 
+    // ---------- 4.0: hands, water, voice notes ----------
+    const partnerSubs = async () => {
+      const family = await familyIds();
+      const { data: all } = await admin.from("push_subscriptions").select("*");
+      return (all || []).filter((s: any) => s.user_id !== user.id && !family.has(s.user_id));
+    };
+
+    // Reach for the other person's hand: {"reach": true}
+    if (body.reach) {
+      const { data: last } = await admin.from("hand_holds").select("created_at").eq("from_id", user.id)
+        .order("created_at", { ascending: false }).limit(1);
+      if (last?.[0] && Date.now() - new Date(last[0].created_at).getTime() < 60000) {
+        return Response.json({ ok: false, error: "You just reached out. Give it a minute." }, { status: 429, headers: cors });
+      }
+      const { data: row, error } = await admin.from("hand_holds").insert({ from_id: user.id, from_name: name }).select("id").single();
+      if (error) return Response.json({ ok: false, error: error.message }, { status: 400, headers: cors });
+      const sent = await push(await partnerSubs(), {
+        title: `${name} is reaching for your hand`, body: "Open JoshTracker to grab it.", tag: `hand-${row.id}`,
+      });
+      return Response.json({ ok: true, sent }, { headers: cors });
+    }
+
+    // Grab a hand that was reached out: {"grab": 12} ("quiet": no alert, when you were both holding live)
+    if (body.grab) {
+      const { data: row } = await admin.from("hand_holds")
+        .update({ grabbed_at: new Date().toISOString(), grabbed_by: user.id })
+        .eq("id", body.grab).neq("from_id", user.id).is("grabbed_at", null)
+        .select("id, from_id").maybeSingle();
+      if (!row) return Response.json({ ok: false, error: "That hand isn't there anymore" }, { status: 400, headers: cors });
+      if (!body.quiet) {
+        const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", row.from_id);
+        await push(subs || [], { title: `${name} grabbed your hand`, body: "Holding hands ♥", tag: `hand-${row.id}` });
+      }
+      return Response.json({ ok: true }, { headers: cors });
+    }
+
+    // A live hold just ended: {"held": 95} (seconds)
+    if (body.held) {
+      const secs = Math.min(4 * 3600, Math.max(1, Math.round(Number(body.held) || 0)));
+      const now = new Date().toISOString();
+      await admin.from("hand_holds").insert({ from_id: user.id, from_name: name, grabbed_at: now, grabbed_by: user.id, live_seconds: secs });
+      return Response.json({ ok: true }, { headers: cors });
+    }
+
+    // Water was logged: {"water": 24}. If that put you in the lead for today, tell the other person.
+    if (body.water) {
+      const start = easternMidnight();
+      const { data: rows } = await admin.from("water_logs").select("user_id, oz").gte("created_at", start);
+      const mine = (rows || []).filter((r: any) => r.user_id === user.id).reduce((t: number, r: any) => t + Number(r.oz), 0);
+      const theirs = (rows || []).filter((r: any) => r.user_id !== user.id).reduce((t: number, r: any) => t + Number(r.oz), 0);
+      const before = mine - Number(body.water || 0);
+      let sent = 0;
+      if (theirs > 0 && before <= theirs && mine > theirs) {
+        sent = await push(await partnerSubs(), {
+          title: `${name} just took the lead in water`,
+          body: `${Math.round(mine)} oz to your ${Math.round(theirs)} oz today. Drink up.`,
+          tag: `water-${Date.now()}`,
+        });
+      }
+      return Response.json({ ok: true, sent }, { headers: cors });
+    }
+
+    // A voice note was sent: {"voice": 12}
+    if (body.voice) {
+      const { data: v } = await admin.from("voice_notes").select("id, sender_id, seconds").eq("id", body.voice).maybeSingle();
+      if (!v || v.sender_id !== user.id) return Response.json({ ok: false, error: "Not your voice note" }, { status: 400, headers: cors });
+      const len = `${Math.floor((v.seconds || 0) / 60)}:${String((v.seconds || 0) % 60).padStart(2, "0")}`;
+      const sent = await push(await partnerSubs(), { title: `${name} sent you a voice note`, body: `${len}. Tap to listen.`, tag: `voice-${v.id}` });
+      return Response.json({ ok: true, sent }, { headers: cors });
+    }
+
     // A like or a comment on a postcard: {"postcardLike": 12} or {"postcardComment": 34}. Tell the other person.
     if (body.postcardLike || body.postcardComment) {
       let postcardId = body.postcardLike, text = "";

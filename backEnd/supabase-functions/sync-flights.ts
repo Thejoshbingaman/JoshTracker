@@ -131,8 +131,9 @@ async function lookupAndSave(flight: any) {
       aircraft: seg.aircraft?.model || null,
       airline: seg.airline?.name || null,
       lastUpdatedUtc: seg.lastUpdatedUtc,
+      traveler: "josh",          // calendar flights are always Josh's
     },
-    { onConflict: "flightNumber,date" }
+    { onConflict: "flightNumber,date,traveler" }
   );
 
   if (error) {
@@ -291,7 +292,7 @@ Deno.serve(async (req) => {
 
     // Save API calls: a flight that is already saved and more than 2 days away
     // is skipped. It gets refreshed daily once it is within 2 days.
-    const { data: saved } = await supabase.from("flights").select("flightNumber, date, departureUtc");
+    const { data: saved } = await supabase.from("flights").select("flightNumber, date, departureUtc").eq("traveler", "josh");
     const results: string[] = [];
     for (const flight of flights) {
       const match = (saved || []).find((r: any) =>
@@ -312,7 +313,7 @@ Deno.serve(async (req) => {
     if (events.length > 0) {
       const lastStart = events[events.length - 1].start?.dateTime || events[events.length - 1].start?.date;
       const { data: future } = await supabase.from("flights").select("id, flightNumber, date, departureUtc, manual")
-        .gt("departureUtc", new Date(Date.now() + 30 * 60000).toISOString());
+        .eq("traveler", "josh").gt("departureUtc", new Date(Date.now() + 30 * 60000).toISOString());
       for (const r of future || []) {
         if (r.manual) continue;
         if (lastStart && new Date(r.departureUtc).getTime() > new Date(lastStart).getTime() + 86400000) continue;

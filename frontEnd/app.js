@@ -45,8 +45,21 @@ const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
 const logoutButton = document.getElementById("logout");
 
-let flights = [];      // flights from the database
-let stays = [];        // hotel stays from the database
+let flights = [];      // the flights of the person the top of the page is about (see "focus")
+let stays = [];        // their hotel stays (only Josh has these, from his calendar)
+let allFlights = [];   // everyone's flights from the database (not removed)
+let joshStays = [];    // Josh's hotel stays
+
+// ---------- WHOSE TRIP ----------
+// Arc's flights are added by hand. When she travels, the top of the page can show her trip.
+// A switch at the top flips between "Josh" and "Arc" when both have a trip going.
+let focus = "josh";        // "josh" or "arc"
+let focusPicked = false;   // true once someone taps the switch
+const ARC_NAME = "Arc";
+const travelerOf = (f) => (f.traveler === "arc" ? "arc" : "josh");
+const T = () => (focus === "arc" ? ARC_NAME : "Josh");       // the traveler's name
+const HE = () => (focus === "arc" ? "she" : "he");
+const HIS = () => (focus === "arc" ? "her" : "his");
 let timers = [];       // so we can stop the timers on sign out
 
 // ---------- TIME HELPERS ----------
@@ -232,44 +245,44 @@ function renderHeadline(hero) {
 
   if (stay && Date.now() >= new Date(stay.check_out).getTime()) {
     kicker = "On the road";
-    title = `Josh is heading home from ${stay.city}`;
+    title = `${T()} is heading home from ${stay.city}`;
     sub = `Checked out at ${formatAt(stay.check_out, null, false)}`;
   } else if (stay) {
     kicker = "Staying over";
-    title = `Josh is in ${stay.city}`;
+    title = `${T()} is in ${stay.city}`;
     sub = `${stay.hotel} · checks out ${formatAt(stay.check_out)}`;
   } else if (!hero) {
     const last = flights[flights.length - 1];
     if (last && !HOME_AIRPORTS.includes(last.destination)) {
       kicker = "On the ground";
-      title = `Josh is in ${city(last.destination)}`;
+      title = `${T()} is in ${city(last.destination)}`;
       sub = "No more flights scheduled";
     } else {
       kicker = "No flights scheduled";
-      title = "Josh is home";
+      title = `${T()} is home`;
     }
   } else {
     const phase = phaseOf(hero);
     const dest = city(hero.destination);
     if (phase === "air") {
       kicker = "In the air";
-      title = `Josh is flying to ${dest}`;
+      title = `${T()} is flying to ${dest}`;
     } else if (phase === "landed") {
       kicker = "Just landed";
-      title = HOME_AIRPORTS.includes(hero.destination) ? "Josh is home" : `Josh landed in ${dest}`;
+      title = HOME_AIRPORTS.includes(hero.destination) ? `${T()} is home` : `${T()} landed in ${dest}`;
       sub = `Landed at ${formatAt(arrivalTime(hero), hero.arrivalLocal, false)}`;
     } else if (phase === "canceled") {
       kicker = "Heads up";
       title = `Flight ${hero.flightNumber} was canceled`;
-      sub = "Josh will share a new plan soon";
+      sub = `${T()} will share a new plan soon`;
     } else if (phase === "diverted") {
       kicker = "Heads up";
       title = `Flight ${hero.flightNumber} was diverted`;
-      sub = "Josh will share an update soon";
+      sub = `${T()} will share an update soon`;
     } else {
       const word = dayWord(hero);
       kicker = word ? `Flying ${word}` : "Next flight";
-      title = HOME_AIRPORTS.includes(hero.origin) ? "Josh is home" : `Josh is in ${city(hero.origin)}`;
+      title = HOME_AIRPORTS.includes(hero.origin) ? `${T()} is home` : `${T()} is in ${city(hero.origin)}`;
     }
   }
 
@@ -296,7 +309,7 @@ function renderClock(hero) {
   document.getElementById("clock-time").innerHTML =
     `${text.slice(0, cut)}<span class="clock-sec">${text.slice(cut)}</span>`;
   document.getElementById("clock-caption").textContent = phase === "air"
-    ? `until he lands · ${formatAt(target, null, false)} your time`
+    ? `until ${HE()} lands · ${formatAt(target, null, false)} your time`
     : `until takeoff to ${city(hero.destination)} · ${formatAt(target, null, false)}`;
   box.classList.remove("hidden");
 }
@@ -524,7 +537,8 @@ function renderTimeline() {
     // A hotel stay that starts inside the window: show through checkout
     for (const st of stays) if (dayIndex(st.check_in) < days) reach(st.check_out);
   }
-  title.textContent = days <= 7 ? "This week" : days <= 14 ? "Next 2 weeks" : "Until Josh is home";
+  title.textContent = (focus === "arc" ? `${ARC_NAME}: ` : "") +
+    (days <= 7 ? "This week" : days <= 14 ? "Next 2 weeks" : `Until ${T()} is home`);
 
   for (let i = 0; i < days; i++) {
     const day = new Date(today.getTime() + i * 86400000);
@@ -586,7 +600,60 @@ function f0dir(f) {
 }
 
 
-// ---------- FIX MY FLIGHTS (Josh only) ----------
+
+// Pick whose trip the top of the page shows, and set "flights" and "stays" to theirs
+function tripGoing(list, withStays) {
+  if (pickHero(list)) return true;                                   // a flight coming up, in the air, or just landed
+  const last = list[list.length - 1];                                // away, with no more flights booked
+  if (last && !HOME_AIRPORTS.includes(last.destination) && Date.now() - new Date(arrivalTime(last)).getTime() < 14 * 86400000) return true;
+  return withStays && joshStays.some((s) => new Date(s.check_out).getTime() > Date.now() - 12 * 3600000);
+}
+function applyFocus() {
+  const joshList = allFlights.filter((f) => travelerOf(f) === "josh");
+  const arcList = allFlights.filter((f) => travelerOf(f) === "arc");
+  const joshGoing = tripGoing(joshList, true);
+  const arcGoing = !isFamily && tripGoing(arcList, false);
+  if (!arcGoing) focus = "josh";
+  else if (!focusPicked) {
+    const air = (list) => pickHero(list) && phaseOf(pickHero(list)) === "air";
+    if (!joshGoing) focus = "arc";
+    else if (air(arcList) && !air(joshList)) focus = "arc";
+    else if (air(joshList) && !air(arcList)) focus = "josh";
+    else focus = isJoshMe() ? "arc" : "josh";                       // both away: show the other person's trip
+  }
+  flights = focus === "arc" ? arcList : joshList;
+  stays = focus === "arc" ? [] : joshStays;
+  renderSwitch(arcGoing);
+}
+function renderSwitch(show) {
+  const el = document.getElementById("who-switch");
+  if (!el) return;
+  if (!show) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  const html = ["josh", "arc"].map((who) => `
+    <button type="button" class="who-btn${focus === who ? " on" : ""}" data-focus="${who}">
+      <span class="avatar small" data-score-avatar="${who === "josh" ? "Josh" : "Arc"}">${who === "josh" ? "J" : "A"}</span>${who === "josh" ? "Josh" : ARC_NAME}
+    </button>`).join("");
+  if (el.dataset.focus !== focus || !el.innerHTML) {
+    el.innerHTML = html;
+    el.dataset.focus = focus;
+    paintScoreAvatars();
+  }
+  el.classList.remove("hidden");
+}
+document.getElementById("who-switch")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-focus]");
+  if (!b || b.dataset.focus === focus) return;
+  focus = b.dataset.focus;
+  focusPicked = true;
+  lastTimelineHtml = "";
+  applyFocus();
+  render();
+  renderMap(pickHero(flights));
+  renderFlightTools();
+});
+
+// ---------- FIX MY FLIGHTS ----------
+// Josh can fix any flight. Arc can add and fix her own.
 // For when the calendar is wrong: remove a flight, change it, or add one by hand.
 
 let hiddenFlights = [];
@@ -604,14 +671,15 @@ async function callFn(name, body) {
   return data;
 }
 
+const canEditFlight = (f) => !isFamily && (isJoshMe() || travelerOf(f) === "arc");
 function flightToolsHtml(f) {
-  if (!isJoshMe()) return "";
+  if (!canEditFlight(f)) return "";
   return `
     <div class="sheet-actions">
       <button type="button" class="ghost small" data-fl-change="${f.id}">Change flight</button>
       <button type="button" class="ghost small fl-remove" data-fl-remove="${f.id}">Remove flight</button>
     </div>
-    <p class="sheet-note">Only you see these. Use them when your calendar is wrong.</p>`;
+    <p class="sheet-note">${travelerOf(f) === "arc" ? `${ARC_NAME}'s flight, added by hand.` : "Only you see these. Use them when your calendar is wrong."}</p>`;
 }
 
 function stayToolsHtml(s) {
@@ -626,27 +694,44 @@ function stayToolsHtml(s) {
 function renderFlightTools() {
   const el = document.getElementById("flight-tools");
   if (!el) return;
-  if (!isJoshMe() || isFamily) { el.classList.add("hidden"); return; }
+  if (isFamily) { el.classList.add("hidden"); return; }
+  const removed = hiddenFlights.length + (isJoshMe() ? hiddenStays.length : 0);
   el.innerHTML = `
     <button type="button" class="link-button" data-fl-add>+ Add a flight</button>
-    ${hiddenFlights.length + hiddenStays.length ? `<button type="button" class="link-button fl-hidden-link" data-fl-hidden>Removed (${hiddenFlights.length + hiddenStays.length})</button>` : ""}`;
+    ${removed ? `<button type="button" class="link-button fl-hidden-link" data-fl-hidden>Removed (${removed})</button>` : ""}`;
   el.classList.remove("hidden");
 }
 
 function openFlightForm(replaces = null) {
-  const old = replaces && flights.find((x) => String(x.id) === String(replaces));
+  const old = replaces && allFlights.find((x) => String(x.id) === String(replaces));
+  const who = old ? travelerOf(old) : (isJoshMe() ? focus : "arc");
+  const whoPicker = isJoshMe() && !old ? `
+      <div class="field"><span>Whose flight</span>
+        <div class="seg" id="fl-who">
+          <button type="button" class="seg-btn${who === "josh" ? " on" : ""}" data-who="josh">Mine</button>
+          <button type="button" class="seg-btn${who === "arc" ? " on" : ""}" data-who="arc">${ARC_NAME}'s</button>
+        </div>
+      </div>` : "";
   openSheet(`
     <p class="sheet-kicker">${old ? `Change ${old.flightNumber}` : "Add a flight"}</p>
     <h2 class="sheet-title">${old ? "Change flight" : "Add a flight"}</h2>
-    <form class="pc-form" id="fl-form" data-replaces="${old ? old.id : ""}">
+    <form class="pc-form" id="fl-form" data-replaces="${old ? old.id : ""}" data-traveler="${who}">
+      ${whoPicker}
       <label class="field"><span>Flight number</span><input id="fl-num" type="text" placeholder="WN1234" autocapitalize="characters" autocomplete="off" required></label>
       <label class="field"><span>Date it leaves</span><input id="fl-date" type="date" required value="${old ? escapeHtml(old.date) : ""}"></label>
       <label class="field"><span>From airport (if it has more than one stop)</span><input id="fl-from" type="text" maxlength="3" placeholder="BWI" autocapitalize="characters" autocomplete="off" value="${old ? escapeHtml(old.origin) : ""}"></label>
       <button type="submit" class="fl-submit">${old ? "Save change" : "Add flight"}</button>
       <p class="error" id="fl-error"></p>
-      ${old ? `<p class="sheet-note">${old.flightNumber} (${old.origin} → ${old.destination}) is removed when the new flight is saved. Alerts follow the new one.</p>` : `<p class="sheet-note">It's looked up like a calendar flight: times, map, and alerts. The calendar sync never removes it.</p>`}
+      ${old ? `<p class="sheet-note">${old.flightNumber} (${old.origin} → ${old.destination}) is removed when the new flight is saved. Alerts follow the new one.</p>` : `<p class="sheet-note">It's looked up like a calendar flight: times, map, and alerts. ${isJoshMe() ? `For ${ARC_NAME}'s flights, you get the alerts.` : "Josh gets the alerts."}</p>`}
     </form>`);
 }
+
+document.addEventListener("click", (e) => {      // "Mine" / "Arc's" in the add-a-flight form
+  const b = e.target.closest("#fl-who [data-who]");
+  if (!b) return;
+  document.querySelectorAll("#fl-who .seg-btn").forEach((x) => x.classList.toggle("on", x === b));
+  document.getElementById("fl-form").dataset.traveler = b.dataset.who;
+});
 
 function openHiddenFlights() {
   openSheet(`
@@ -655,15 +740,15 @@ function openHiddenFlights() {
     <div class="sheet-rows">
       ${hiddenFlights.map((f) => `
         <div class="sheet-row fl-hidden-row">
-          <span>${f.flightNumber} · ${f.origin} → ${f.destination}<br><small>${formatAt(departureTime(f))}</small></span>
+          <span>${travelerOf(f) === "arc" ? `${ARC_NAME} · ` : ""}${f.flightNumber} · ${f.origin} → ${f.destination}<br><small>${formatAt(departureTime(f))}</small></span>
           <button type="button" class="ghost small" data-fl-unhide="${f.id}">Put back</button>
         </div>`).join("")}
-      ${hiddenStays.map((s) => `
+      ${(isJoshMe() ? hiddenStays : []).map((s) => `
         <div class="sheet-row fl-hidden-row">
           <span>${escapeHtml(s.hotel || "Hotel")} · ${escapeHtml(s.city || "")}<br><small>${formatDay(s.check_in)} to ${formatDay(s.check_out)}</small></span>
           <button type="button" class="ghost small" data-st-unhide="${s.id}">Put back</button>
         </div>`).join("")}
-      ${hiddenFlights.length + hiddenStays.length ? "" : `<p class="sheet-note">None.</p>`}
+      ${hiddenFlights.length + (isJoshMe() ? hiddenStays.length : 0) ? "" : `<p class="sheet-note">None.</p>`}
     </div>`);
 }
 
@@ -711,6 +796,7 @@ document.addEventListener("submit", async (e) => {
     flightNumber: document.getElementById("fl-num").value,
     date: document.getElementById("fl-date").value,
     origin: document.getElementById("fl-from").value,
+    traveler: e.target.dataset.traveler,
   };
   if (location.hash.startsWith("#demo")) { closeSheet(); eggToast("Preview: nothing changed"); return; }
   btn.disabled = true; btn.textContent = "Looking it up…"; err.textContent = "";
@@ -1035,6 +1121,10 @@ async function loadProfiles() {
   paintAvatar(document.getElementById("me-avatar"), profiles.find((p) => p.id === myId), myName);
   paintScoreAvatars();
   if (!isFamily) { lastRecentHtml = ""; loadRecent(); }   // repaint photos in the Recent card
+  if (!isFamily && document.getElementById("water-card")?.innerHTML) {   // my bottle size is on my profile
+    myBottle = Number(profiles.find((p) => p.id === myId)?.bottle_oz) || null;
+    renderWater();
+  }
   if (myName.toLowerCase() === "josh") loadEggs();
 }
 
@@ -1392,10 +1482,20 @@ async function loadRecap() {
   const line = a + j === 0 ? "A quiet week. Next week, maybe?"
     : winner ? `${winner} wins the week, ${Math.max(a, j)} to ${Math.min(a, j)}`
     : `A tie this week, ${a} to ${j}`;
+  // Water this week (if the water table exists)
+  let waterLine = "";
+  const wq = await supabase.from("water_logs").select("user_id, oz").gte("created_at", etMidnight(monday).toISOString()).limit(5000);
+  if (!wq.error && (wq.data || []).length) {
+    const jid = joshProfile()?.id;
+    const wj = wq.data.filter((r) => r.user_id === jid).reduce((t, r) => t + Number(r.oz), 0);
+    const wa = wq.data.filter((r) => r.user_id !== jid).reduce((t, r) => t + Number(r.oz), 0);
+    waterLine = `<p class="recap-water">Water: ${ARC_NAME} ${Math.round(wa)} oz · Josh ${Math.round(wj)} oz${wa !== wj ? ` · ${wa > wj ? ARC_NAME : "Josh"} wins` : ""}</p>`;
+  }
   el.innerHTML = `
     <h2 class="section-title">Week in review</h2>
     <div class="card score recap">
       <p class="recap-line">${winner ? TROPHY : ""}<span>${line}</span></p>
+      ${waterLine}
       ${Object.entries(people).map(([name, c]) => `
       <div class="score-row">
         <span class="score-name"><span class="avatar small" data-score-avatar="${name}">${name.slice(0, 1)}</span>${name}${name === winner ? TROPHY : ""}</span>
@@ -1453,6 +1553,7 @@ function postcardHtml(p) {
         <span class="pc-stamp">${SCORE_ICON.kiss}</span>
         <p class="pc-from">Postcard from <strong>${escapeHtml(p.city || "somewhere")}</strong></p>
         <p class="pc-msg">${escapeHtml(p.message).replace(/\n/g, "<br>")}</p>
+        ${p.voice_path ? `<div class="pc-voice">${playerHtml({ path: p.voice_path, seconds: p.voice_seconds })}</div>` : ""}
         <p class="pc-sign">— ${from} · ${whenLabel(p.created_at)}</p>
         ${reactHtml(p)}
         <div class="pc-actions">
@@ -1554,6 +1655,7 @@ function openViewer(id) {
     <div class="vw-info">
       <p class="vw-from">Postcard from <strong>${escapeHtml(p.city || "somewhere")}</strong></p>
       <p class="vw-msg">${escapeHtml(p.message).replace(/\n/g, "<br>")}</p>
+      ${p.voice_path ? `<div class="vw-voice">${playerHtml({ path: p.voice_path, seconds: p.voice_seconds })}</div>` : ""}
       <div class="vw-meta">
         <span>— ${from} · ${date}</span>
         <span class="vw-acts">
@@ -1997,9 +2099,12 @@ function openPostcardComposer() {
       </div>
       <label class="field"><span>From</span><input id="pc-city" type="text" maxlength="40" placeholder="City" value="${escapeHtml(where)}"></label>
       <label class="field"><span>Message</span><textarea id="pc-msg" maxlength="500" rows="4" required placeholder="Wish you were here…"></textarea></label>
+      <div class="field"><span>Voice memo (optional)</span><div class="vr-box" id="pc-voice"></div></div>
       <button type="submit" class="pc-submit">Send postcard</button>
       <p class="error" id="pc-error"></p>
     </form>`);
+  pcVoice = null;
+  pcRecorder = mountRecorder(document.getElementById("pc-voice"), (take) => { pcVoice = take; });
 }
 const ICON_CAMERA = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`;
 const ICON_GALLERY = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 17l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9" r="1.5" fill="currentColor"/></svg>`;
@@ -2079,8 +2184,14 @@ document.addEventListener("submit", async (e) => {
         if (!up.error) original_path = path;
       }
     }
+    let voice_path = null, voice_seconds = null;
+    if (pcVoice) {
+      btn.textContent = "Sending voice memo…";
+      voice_path = await uploadVoice(pcVoice);
+      voice_seconds = pcVoice.seconds;
+    }
     const { data, error } = await supabase.from("postcards")
-      .insert({ sender_name: myName, city: city || null, message, photo_path, original_path }).select("id").single();
+      .insert({ sender_name: myName, city: city || null, message, photo_path, original_path, ...(voice_path ? { voice_path, voice_seconds } : {}) }).select("id").single();
     if (error) throw error;
     supabase.functions.invoke("send-kiss", { body: { postcard: data.id } }).catch(() => {});
     closeSheet();
@@ -2091,6 +2202,598 @@ document.addEventListener("submit", async (e) => {
     btn.disabled = false; btn.textContent = "Send postcard";
   }
 });
+
+// ---------- WATER COMPETITION ----------
+// Each of you taps "+ your bottle" when you finish one. Daily and weekly totals; the winner is announced Sunday night.
+
+let water = { mine: [], theirs: [], weekMine: 0, weekTheirs: 0 };
+let myBottle = null;           // my bottle size in oz (saved on my profile)
+const WATER_GOAL = 64;         // the bar fills at 64 oz a day
+const ozText = (n) => `${Math.round(n * 10) / 10}`;
+
+function weekStartET() {       // Monday 00:00 Eastern of this week
+  const today = dayKeyET(Date.now());
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const monday = new Date(Date.parse(`${today}T12:00:00Z`) - ((dow + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  return etMidnight(monday);
+}
+
+async function loadWater() {
+  const el = document.getElementById("water-card");
+  if (!el || isFamily) return;
+  const { data, error } = await supabase.from("water_logs").select("id, user_id, oz, created_at")
+    .gte("created_at", weekStartET().toISOString()).order("created_at", { ascending: true }).limit(2000);
+  if (error) { el.classList.add("hidden"); return; }          // the water table isn't made yet
+  const today = etMidnight(dayKeyET(Date.now())).getTime();
+  const rows = data || [];
+  const sum = (list) => list.reduce((t, r) => t + Number(r.oz || 0), 0);
+  const mineAll = rows.filter((r) => r.user_id === myId), theirsAll = rows.filter((r) => r.user_id !== myId);
+  water = {
+    mine: mineAll.filter((r) => new Date(r.created_at).getTime() >= today),
+    theirs: theirsAll.filter((r) => new Date(r.created_at).getTime() >= today),
+    weekMine: sum(mineAll), weekTheirs: sum(theirsAll),
+  };
+  myBottle = Number(profiles.find((p) => p.id === myId)?.bottle_oz) || null;
+  renderWater();
+}
+
+function renderWater() {
+  const el = document.getElementById("water-card");
+  if (!el) return;
+  const sum = (list) => list.reduce((t, r) => t + Number(r.oz || 0), 0);
+  const me = sum(water.mine), them = sum(water.theirs);
+  const other = otherName();
+  const bar = (who, oz, mine) => `
+    <div class="w-row">
+      <span class="avatar small" data-score-avatar="${who}">${who.slice(0, 1)}</span>
+      <div class="w-main">
+        <div class="w-top"><span>${mine ? "You" : who}</span><strong>${ozText(oz)} oz</strong></div>
+        <div class="w-bar"><div class="w-fill${mine ? " mine" : ""}" style="width:${Math.min(100, (oz / WATER_GOAL) * 100)}%"></div></div>
+      </div>
+    </div>`;
+  const wm = water.weekMine, wt = water.weekTheirs;
+  const lead = wm === wt ? (wm ? "Tied this week" : "New week. First sip wins.")
+    : wm > wt ? `You lead the week, ${ozText(wm)} to ${ozText(wt)} oz` : `${other} leads the week, ${ozText(wt)} to ${ozText(wm)} oz`;
+  el.innerHTML = `
+    <div class="section-row">
+      <h2 class="section-title">Water today</h2>
+      <button type="button" class="link-button see-all" data-water-bottle>${myBottle ? `Bottle: ${ozText(myBottle)} oz` : "Set bottle size"}</button>
+    </div>
+    <div class="card water">
+      ${bar(isJoshMe() ? "Josh" : "Arc", me, true)}
+      ${bar(other, them, false)}
+      <p class="w-lead">${lead}</p>
+      <div class="w-actions">
+        <button type="button" class="w-add" data-water-add>${myBottle ? `+ ${ozText(myBottle)} oz` : "Set your bottle size"}</button>
+        <button type="button" class="ghost small w-undo" data-water-undo ${water.mine.length ? "" : "disabled"}>Undo</button>
+      </div>
+    </div>`;
+  el.classList.remove("hidden");
+  paintScoreAvatars();
+}
+
+function openBottleSheet() {
+  openSheet(`
+    <p class="sheet-kicker">Water</p>
+    <h2 class="sheet-title">Your bottle</h2>
+    <p class="sheet-note" style="margin-top:0">The big button adds this much. Pick one or type your own.</p>
+    <div class="chips" id="bottle-chips">
+      ${[8, 12, 16.9, 20, 24, 32, 40].map((n) => `<button type="button" class="chip${myBottle === n ? " on" : ""}" data-bottle="${n}">${n} oz</button>`).join("")}
+    </div>
+    <form class="pc-form" id="bottle-form">
+      <label class="field"><span>Bottle size (oz)</span><input id="bottle-oz" type="number" inputmode="decimal" min="1" max="128" step="0.1" value="${myBottle || ""}" required></label>
+      <button type="submit">Save</button>
+      <label class="field"><span>Or add a different amount once (oz)</span><input id="once-oz" type="number" inputmode="decimal" min="1" max="128" step="0.1" placeholder="8"></label>
+      <button type="button" class="ghost" data-water-once>Add once</button>
+      <p class="error" id="bottle-error"></p>
+    </form>`);
+}
+
+async function addWater(oz) {
+  if (!oz || oz <= 0) return;
+  if (location.hash.startsWith("#demo")) {
+    water.mine.push({ id: Date.now(), user_id: myId, oz, created_at: new Date().toISOString() });
+    water.weekMine += oz; renderWater(); waterSplash(); return;
+  }
+  const { error } = await supabase.from("water_logs").insert({ oz, sender_name: myName });
+  if (error) { eggToast("Couldn't save it. Try again."); return; }
+  waterSplash();
+  await loadWater();
+  supabase.functions.invoke("send-kiss", { body: { water: oz } }).catch(() => {});   // tells the other person if you just took the lead
+}
+
+function waterSplash() {
+  const btn = document.querySelector("[data-water-add]");
+  if (!btn) return;
+  for (let i = 0; i < 8; i++) {
+    const d = document.createElement("span");
+    d.className = "w-drop";
+    d.style.left = `${30 + Math.random() * 40}%`;
+    d.style.animationDelay = `${i * 0.05}s`;
+    d.style.setProperty("--dx", `${Math.random() * 80 - 40}px`);
+    btn.appendChild(d);
+    setTimeout(() => d.remove(), 900);
+  }
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-water-bottle]")) return openBottleSheet();
+  if (e.target.closest("[data-water-add]")) return myBottle ? addWater(myBottle) : openBottleSheet();
+  const chip = e.target.closest("[data-bottle]");
+  if (chip) { document.getElementById("bottle-oz").value = chip.dataset.bottle; return; }
+  if (e.target.closest("[data-water-once]")) {
+    const n = Number(document.getElementById("once-oz").value);
+    if (!(n > 0 && n <= 128)) { document.getElementById("bottle-error").textContent = "Type an amount from 1 to 128 oz."; return; }
+    closeSheet();
+    return addWater(n);
+  }
+  const undo = e.target.closest("[data-water-undo]");
+  if (undo) {
+    const last = water.mine[water.mine.length - 1];
+    if (!last) return;
+    undo.disabled = true;
+    if (!location.hash.startsWith("#demo")) await supabase.from("water_logs").delete().eq("id", last.id);
+    water.mine.pop(); water.weekMine -= Number(last.oz);
+    renderWater();
+    eggToast(`Removed ${ozText(last.oz)} oz`);
+  }
+});
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "bottle-form") return;
+  e.preventDefault();
+  const n = Number(document.getElementById("bottle-oz").value);
+  if (!(n > 0 && n <= 128)) { document.getElementById("bottle-error").textContent = "Type a size from 1 to 128 oz."; return; }
+  myBottle = Math.round(n * 10) / 10;
+  if (!location.hash.startsWith("#demo")) {
+    const { error } = await supabase.from("profiles").update({ bottle_oz: myBottle }).eq("id", myId);
+    if (error) { document.getElementById("bottle-error").textContent = "Couldn't save it. " + error.message; return; }
+    const me = profiles.find((p) => p.id === myId);
+    if (me) me.bottle_oz = myBottle;
+  }
+  closeSheet();
+  renderWater();
+});
+
+// ---------- HOLD HANDS ----------
+// Two ways:
+//  1. Reach out any time. The other person gets an alert and can grab your hand later.
+//  2. Live: when you both press and hold the hands at the same time, they lock together,
+//     the phones pulse like a heartbeat, and it counts how long you held on.
+
+let reaches = [];              // recent reaches (last 24 hours)
+let handsChannel = null;
+let partnerHere = false;       // the other person has the app open right now
+let partnerHolding = false;
+let iHold = false;
+let liveStart = null;          // when both started holding
+let liveTimer = null;
+let weekHolds = { count: 0, seconds: 0 };
+
+const ONE_HAND = (sleeve) => `
+      <rect x="0" y="40" width="54" height="24" rx="9" fill="${sleeve}"/>
+      <path d="M50 38h28a13 13 0 0 1 13 13v2a13 13 0 0 1-13 13H50z" fill="#ffcfb8" stroke="#2b1d18" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M60 39c2-9 8-14 15-12 5 2 4 8-1 12" fill="#ffcfb8" stroke="#2b1d18" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M76 47h13M76 53h14M76 59h12" stroke="#c98d76" stroke-width="2" stroke-linecap="round"/>`;
+const HANDS_SVG = `
+  <svg class="hands-svg" viewBox="0 0 200 90" aria-hidden="true">
+    <g class="hand-l">${ONE_HAND("#ff4545")}</g>
+    <g class="hand-r"><g transform="translate(200 0) scale(-1 1)">${ONE_HAND("#4aa8ff")}</g></g>
+    <path class="hands-heart" d="M100 30s-9-5.5-11.5-11c-1.8-4 .7-8 4.8-8 2.4 0 4.3 1.3 5.5 3.1C100 12.3 102 11 104.4 11c4.1 0 6.6 4 4.8 8C106.7 24.5 100 30 100 30z" fill="#ff4f74"/>
+  </svg>`;
+
+async function loadHands() {
+  const el = document.getElementById("hand-card");
+  if (!el || isFamily) return;
+  const since = new Date(Date.now() - 86400000).toISOString();
+  const { data, error } = await supabase.from("hand_holds").select("*").gte("created_at", since).order("created_at", { ascending: false }).limit(20);
+  if (error) { el.classList.add("hidden"); return; }        // the hands table isn't made yet
+  reaches = data || [];
+  const { data: wk } = await supabase.from("hand_holds").select("grabbed_at, live_seconds")
+    .gte("created_at", weekStartET().toISOString()).not("grabbed_at", "is", null).limit(1000);
+  weekHolds = { count: (wk || []).length, seconds: (wk || []).reduce((t, r) => t + (r.live_seconds || 0), 0) };
+  renderHands();
+  joinHandsRoom();
+}
+
+const fmtSecs = (s) => s >= 3600 ? `${Math.floor(s / 3600)} hr ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+
+function handsState() {
+  if (liveStart) return "live";
+  const open = reaches.find((r) => !r.grabbed_at && Date.now() - new Date(r.created_at).getTime() < 12 * 3600000);
+  if (open && open.from_id !== myId) return { kind: "incoming", r: open };
+  if (open && open.from_id === myId) return { kind: "outgoing", r: open };
+  const held = reaches.find((r) => r.grabbed_at && Date.now() - new Date(r.grabbed_at).getTime() < 15 * 60000);
+  if (held) return { kind: "held", r: held };
+  return { kind: "idle" };
+}
+
+let lastHandsHtml = "";
+function renderHands() {
+  const el = document.getElementById("hand-card");
+  if (!el) return;
+  const other = otherName();
+  const st = handsState();
+  let cls = "", title = "", sub = "", buttons = "";
+  if (st === "live") {
+    cls = "hs-live";
+    title = "Holding hands";
+    sub = `<span class="hand-timer">${fmtSecs(Math.floor((Date.now() - liveStart) / 1000))}</span>`;
+  } else if (iHold) {
+    cls = "hs-reaching";
+    title = partnerHere ? `Holding on. Waiting for ${other}…` : `Holding on…`;
+    sub = partnerHere ? `${other} has the app open. Ask ${other === "Josh" ? "him" : "her"} to press and hold too.` : `${other} isn't in the app right now. Let go and tap "Reach out" instead.`;
+  } else if (st.kind === "incoming") {
+    cls = "hs-incoming";
+    title = `${other} is reaching for your hand`;
+    sub = timeAgo(st.r.created_at);
+    buttons = `<button type="button" class="hand-btn" data-hand-grab="${st.r.id}">Grab it</button>`;
+  } else if (st.kind === "outgoing") {
+    cls = "hs-reaching";
+    title = `Reaching for ${other}'s hand…`;
+    sub = `${timeAgo(st.r.created_at)} · ${other} gets an alert`;
+  } else if (st.kind === "held") {
+    cls = "hs-held";
+    title = "Holding hands";
+    sub = st.r.live_seconds ? `For ${fmtSecs(st.r.live_seconds)} · ${timeAgo(st.r.grabbed_at)}` : `${st.r.grabbed_by === myId ? `You grabbed ${other}'s hand` : `${other} grabbed your hand`} · ${timeAgo(st.r.grabbed_at)}`;
+  } else {
+    title = "Hold hands";
+    sub = partnerHere ? `${other} is in the app right now. Press and hold the hands together.` : "Reach out, or both press and hold the hands at the same time.";
+    buttons = `<button type="button" class="hand-btn ghost" data-hand-reach>Reach out</button>`;
+  }
+  const stats = weekHolds.count ? `<p class="hand-stats">This week: ${weekHolds.count} time${weekHolds.count === 1 ? "" : "s"}${weekHolds.seconds ? ` · ${fmtSecs(weekHolds.seconds)} live` : ""}</p>` : "";
+  const html = `
+    <div class="card hands ${cls}">
+      <div class="hands-pad" data-hand-pad role="button" aria-label="Press and hold to hold hands">${HANDS_SVG}${partnerHere ? `<span class="hand-here" title="${other} is here"></span>` : ""}</div>
+      <p class="hand-title">${title}</p>
+      <p class="hand-sub">${sub}</p>
+      ${buttons}
+      ${stats}
+    </div>`;
+  el.classList.remove("hidden");
+  if (html === lastHandsHtml) return;
+  // While holding, only update the words, so the finger stays on the same element
+  const pad = el.querySelector("[data-hand-pad]");
+  if (pad && (iHold || liveStart)) {
+    el.querySelector(".hands").className = `card hands ${cls}`;
+    el.querySelector(".hand-title").textContent = title;
+    el.querySelector(".hand-sub").innerHTML = sub;
+    el.querySelectorAll(".hand-btn").forEach((x) => x.remove());   // no buttons while holding
+    lastHandsHtml = "";
+    return;
+  }
+  lastHandsHtml = html;
+  el.innerHTML = html;
+}
+
+// Live: who has the app open, and who is pressing (Supabase Realtime presence)
+function joinHandsRoom() {
+  if (handsChannel || !myId || isFamily || location.hash.startsWith("#demo")) return;
+  handsChannel = supabase.channel("hands-room", { config: { presence: { key: myId } } });
+  handsChannel.on("presence", { event: "sync" }, () => {
+    const state = handsChannel.presenceState();
+    const others = Object.entries(state).filter(([k]) => k !== myId).flatMap(([, v]) => v);
+    partnerHere = others.length > 0;
+    partnerHolding = others.some((p) => p.holding);
+    checkLive();
+    renderHands();
+  });
+  handsChannel.subscribe((status) => {
+    if (status === "SUBSCRIBED") handsChannel.track({ holding: iHold, name: myName });
+  });
+}
+function leaveHandsRoom() {
+  if (handsChannel) { supabase.removeChannel(handsChannel); handsChannel = null; }
+  partnerHere = partnerHolding = false;
+}
+
+function setHolding(on) {
+  if (iHold === on) return;
+  iHold = on;
+  handsChannel?.track({ holding: on, name: myName });
+  checkLive();
+  renderHands();
+}
+
+function checkLive() {
+  const both = iHold && partnerHolding;
+  if (both && !liveStart) {
+    liveStart = Date.now();
+    // A reach that was waiting counts as grabbed
+    const open = reaches.find((r) => !r.grabbed_at && r.from_id !== myId);
+    if (open) supabase.functions.invoke("send-kiss", { body: { grab: open.id, quiet: true } }).catch(() => {});
+    clearInterval(liveTimer);
+    let beat = 0;
+    liveTimer = setInterval(() => {
+      renderHands();
+      if (navigator.vibrate && beat++ % 2 === 0) navigator.vibrate([40, 120, 60]);   // lub-dub
+    }, 1000);
+    if (navigator.vibrate) navigator.vibrate([40, 120, 60]);
+  } else if (!both && liveStart) {
+    const secs = Math.round((Date.now() - liveStart) / 1000);
+    liveStart = null;
+    clearInterval(liveTimer);
+    // Saved once: by whichever of you has the "smaller" id, so it isn't counted twice
+    const otherId = profiles.find((p) => p.id !== myId && !p.is_family)?.id || "";
+    if (secs >= 3 && myId < otherId) {
+      supabase.functions.invoke("send-kiss", { body: { held: secs } }).then(() => loadHands()).catch(() => {});
+    } else if (secs >= 3) {
+      setTimeout(loadHands, 2500);
+    }
+    if (secs >= 3) eggToast(`Held hands for ${fmtSecs(secs)}`);
+    renderHands();
+  }
+}
+
+// Press and hold the hands
+const handCard = document.getElementById("hand-card");
+handCard?.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("[data-hand-pad]")) return;
+  e.preventDefault();
+  try { e.target.closest("[data-hand-pad]").setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  setHolding(true);
+});
+["pointerup", "pointercancel"].forEach((ev) => handCard?.addEventListener(ev, () => setHolding(false)));
+handCard?.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-hand-pad]")) e.preventDefault(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) setHolding(false); });
+
+handCard?.addEventListener("click", async (e) => {
+  const reach = e.target.closest("[data-hand-reach]");
+  const grab = e.target.closest("[data-hand-grab]");
+  if (!reach && !grab) return;
+  const b = reach || grab;
+  b.disabled = true;
+  if (location.hash.startsWith("#demo")) {
+    if (reach) reaches.unshift({ id: Date.now(), from_id: myId, created_at: new Date().toISOString() });
+    else { const r = reaches.find((x) => String(x.id) === grab.dataset.handGrab); if (r) { r.grabbed_at = new Date().toISOString(); r.grabbed_by = myId; } }
+    lastHandsHtml = ""; renderHands(); return;
+  }
+  try {
+    await callFn("send-kiss", reach ? { reach: true } : { grab: grab.dataset.handGrab });
+    if (grab) handsBurst();
+    await loadHands();
+  } catch (err) {
+    b.disabled = false;
+    eggToast(err.message);
+  }
+});
+function handsBurst() {
+  const pad = document.querySelector("[data-hand-pad]");
+  if (!pad) return;
+  for (let i = 0; i < 10; i++) {
+    const h = document.createElement("span");
+    h.className = "pa-heart";
+    h.innerHTML = SCORE_ICON.kiss;
+    h.style.left = `${50 + (i % 5 - 2) * 8}%`;
+    h.style.top = "45%";
+    h.style.animationDelay = `${i * 0.07}s`;
+    h.style.setProperty("--dx", `${(i * 29) % 60 - 30}px`);
+    h.style.setProperty("--s", `${0.6 + (i % 3) * 0.2}`);
+    pad.appendChild(h);
+    setTimeout(() => h.remove(), 2400);
+  }
+}
+setInterval(() => { if (!document.hidden && !liveStart && document.getElementById("hand-card")?.offsetParent) renderHands(); }, 30000);
+
+// ---------- VOICE NOTES ----------
+// Record up to 60 seconds. On a postcard, or on its own ("Voice" by Kiss, Hug, Punch).
+// iPhone records MP4 audio; Android Chrome records MP4 when it can, or WebM. Both phones can play MP4.
+
+const VOICE_MAX = 60;
+const MIC_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`;
+const PLAY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>`;
+const PAUSE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>`;
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+function pickAudioType() {
+  if (!window.MediaRecorder) return null;
+  for (const t of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/aac", "audio/webm;codecs=opus", "audio/webm"]) {
+    try { if (MediaRecorder.isTypeSupported(t)) return t; } catch { /* try the next */ }
+  }
+  return "";
+}
+const audioExt = (type) => (type || "").includes("webm") ? "webm" : (type || "").includes("aac") ? "aac" : "m4a";
+
+// A recorder inside any box: tap to start, tap to stop, play it back, redo
+function mountRecorder(box, onChange) {
+  let rec = null, chunks = [], stream = null, started = 0, tick = null, blob = null, url = null, secs = 0;
+  const draw = (state) => {
+    if (state === "idle") box.innerHTML = `<button type="button" class="vr-rec" data-vr="start">${MIC_ICON}<span>Record a voice memo</span></button>`;
+    if (state === "rec") box.innerHTML = `<button type="button" class="vr-rec on" data-vr="stop"><span class="vr-dot"></span><span class="vr-time">0:00</span><span>Tap to stop · ${VOICE_MAX}s max</span></button>`;
+    if (state === "done") box.innerHTML = `
+      <div class="vr-done">
+        ${playerHtml({ src: url, seconds: secs })}
+        <button type="button" class="link-button" data-vr="redo">Redo</button>
+      </div>`;
+  };
+  const stopAll = () => { clearInterval(tick); stream?.getTracks().forEach((t) => t.stop()); stream = null; };
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-vr]");
+    if (!b) return;
+    if (b.dataset.vr === "start") {
+      const type = pickAudioType();
+      if (type === null || !navigator.mediaDevices?.getUserMedia) { eggToast("This phone can't record here"); return; }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch { eggToast("Allow the microphone to record"); return; }
+      chunks = [];
+      rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+      rec.onstop = () => {
+        stopAll();
+        blob = new Blob(chunks, { type: rec.mimeType || type || "audio/mp4" });
+        secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(blob);
+        draw("done");
+        onChange({ blob, seconds: secs, type: blob.type });
+      };
+      rec.start();
+      started = Date.now();
+      draw("rec");
+      tick = setInterval(() => {
+        const s = (Date.now() - started) / 1000;
+        const t = box.querySelector(".vr-time");
+        if (t) t.textContent = mmss(s);
+        if (s >= VOICE_MAX && rec.state === "recording") rec.stop();
+      }, 250);
+    } else if (b.dataset.vr === "stop") {
+      if (rec?.state === "recording") rec.stop();
+    } else if (b.dataset.vr === "redo") {
+      blob = null; onChange(null); draw("idle");
+    }
+  });
+  draw("idle");
+  return { stop: () => { if (rec?.state === "recording") rec.stop(); stopAll(); } };
+}
+
+// A small player: play/pause, a progress bar, and the length
+function playerHtml({ path = "", src = "", seconds = 0, noteId = "" }) {
+  return `
+    <div class="vp" data-vp-path="${escapeHtml(path)}" data-vp-src="${escapeHtml(src)}" data-vp-note="${noteId}">
+      <button type="button" class="vp-btn" aria-label="Play">${PLAY_ICON}</button>
+      <div class="vp-bar"><div class="vp-fill"></div></div>
+      <span class="vp-time">${mmss(seconds || 0)}</span>
+    </div>`;
+}
+const voiceUrls = {};
+async function voiceUrl(path) {
+  if (voiceUrls[path]) return voiceUrls[path];
+  const { data } = await supabase.storage.from("voice").createSignedUrl(path, 60 * 60 * 6);
+  if (data?.signedUrl) voiceUrls[path] = data.signedUrl;
+  return voiceUrls[path] || null;
+}
+let nowPlaying = null;          // { audio, el }
+function stopPlaying() {
+  if (!nowPlaying) return;
+  nowPlaying.audio.pause();
+  nowPlaying.el.querySelector(".vp-btn").innerHTML = PLAY_ICON;
+  nowPlaying.el.classList.remove("playing");
+  nowPlaying = null;
+}
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".vp-btn");
+  if (!btn) return;
+  const el = btn.closest(".vp");
+  if (nowPlaying?.el === el) { stopPlaying(); return; }
+  stopPlaying();
+  const src = el.dataset.vpSrc || (el.dataset.vpPath ? await voiceUrl(el.dataset.vpPath) : null);
+  if (!src) { eggToast("Couldn't load it"); return; }
+  const audio = new Audio(src);
+  nowPlaying = { audio, el };
+  el.classList.add("playing");
+  btn.innerHTML = PAUSE_ICON;
+  const fill = el.querySelector(".vp-fill"), time = el.querySelector(".vp-time");
+  audio.addEventListener("timeupdate", () => {
+    const d = isFinite(audio.duration) ? audio.duration : Number(time.dataset.total || 0) || 1;
+    fill.style.width = `${Math.min(100, (audio.currentTime / d) * 100)}%`;
+    time.textContent = mmss(audio.currentTime);
+  });
+  audio.addEventListener("ended", () => { fill.style.width = "0%"; stopPlaying(); });
+  audio.play().catch(() => { stopPlaying(); eggToast("Couldn't play it on this phone"); });
+  if (el.dataset.vpNote) markListened(el.dataset.vpNote);
+});
+
+async function uploadVoice(rec) {
+  const path = `${myId}/${Date.now()}.${audioExt(rec.type)}`;
+  const { error } = await supabase.storage.from("voice").upload(path, rec.blob, { contentType: rec.type || "audio/mp4" });
+  if (error) throw error;
+  return path;
+}
+
+// ----- Voice notes on their own -----
+let voiceNotes = [];
+async function loadVoiceNotes() {
+  const el = document.getElementById("voice-card");
+  if (!el || isFamily) return;
+  const { data, error } = await supabase.from("voice_notes").select("*").order("created_at", { ascending: false }).limit(30);
+  if (error) { el.classList.add("hidden"); return; }        // the voice table isn't made yet
+  voiceNotes = data || [];
+  if (!voiceNotes.length) { el.classList.add("hidden"); return; }
+  const rows = voiceNotes.slice(0, 3).map(voiceRowHtml).join("");
+  el.innerHTML = `
+    <div class="section-row">
+      <h2 class="section-title">Voice notes</h2>
+      ${voiceNotes.length > 3 ? `<button type="button" class="link-button see-all" data-voice-all>See all (${voiceNotes.length})</button>` : ""}
+    </div>
+    <div class="card voice-list">${rows}</div>`;
+  el.classList.remove("hidden");
+  paintVoiceAvatars(el);
+}
+function voiceRowHtml(v) {
+  const name = (v.sender_name || "").toLowerCase() === "josh" ? "Josh" : "Arc";
+  const isNew = v.sender_id !== myId && !v.listened_at;
+  return `
+    <div class="voice-row${isNew ? " new" : ""}">
+      <span class="avatar small" data-vn-who="${name}" data-vn-id="${v.sender_id}">${name.slice(0, 1)}</span>
+      <div class="voice-main">
+        <span class="voice-meta"><b>${v.sender_id === myId ? "You" : name}</b> · ${whenLabel(v.created_at)}${isNew ? ` <span class="voice-new">New</span>` : ""}</span>
+        ${playerHtml({ path: v.path, seconds: v.seconds, noteId: v.sender_id !== myId && !v.listened_at ? v.id : "" })}
+      </div>
+    </div>`;
+}
+function paintVoiceAvatars(box) {
+  box.querySelectorAll("[data-vn-who]").forEach((a) => {
+    const p = profiles.find((x) => x.id === a.dataset.vnId) || (a.dataset.vnWho === "Josh" ? joshProfile() : arcProfile());
+    paintAvatar(a, p, a.dataset.vnWho);
+  });
+}
+async function markListened(id) {
+  const v = voiceNotes.find((x) => String(x.id) === String(id));
+  if (!v || v.listened_at || location.hash.startsWith("#demo")) return;
+  v.listened_at = new Date().toISOString();
+  document.querySelectorAll(`[data-vp-note="${id}"]`).forEach((el) => {
+    el.dataset.vpNote = "";
+    el.closest(".voice-row")?.classList.remove("new");
+    el.closest(".voice-row")?.querySelector(".voice-new")?.remove();
+  });
+  await supabase.from("voice_notes").update({ listened_at: v.listened_at }).eq("id", id);
+}
+
+let voiceRecorder = null, voiceTake = null;
+function openVoiceComposer() {
+  voiceTake = null;
+  openSheet(`
+    <p class="sheet-kicker">Voice note</p>
+    <h2 class="sheet-title">Send ${otherName()} your voice</h2>
+    <div class="vr-box" id="vn-rec"></div>
+    <button type="button" class="vn-send" id="vn-send" disabled>Send</button>
+    <p class="error" id="vn-error"></p>`);
+  voiceRecorder = mountRecorder(document.getElementById("vn-rec"), (take) => {
+    voiceTake = take;
+    document.getElementById("vn-send").disabled = !take;
+  });
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-voice-new]")) return openVoiceComposer();
+  if (e.target.closest("[data-voice-all]")) {
+    openSheet(`<p class="sheet-kicker">${voiceNotes.length} voice notes</p><h2 class="sheet-title">Voice notes</h2>
+      <div class="voice-list">${voiceNotes.map(voiceRowHtml).join("")}</div>`);
+    paintVoiceAvatars(document.getElementById("sheet-body"));
+    return;
+  }
+  const send = e.target.closest("#vn-send");
+  if (!send || !voiceTake) return;
+  if (location.hash.startsWith("#demo")) { closeSheet(); eggToast("Preview: voice note not sent"); return; }
+  send.disabled = true; send.textContent = "Sending…";
+  try {
+    const path = await uploadVoice(voiceTake);
+    const { data, error } = await supabase.from("voice_notes")
+      .insert({ sender_name: myName, path, seconds: voiceTake.seconds }).select("id").single();
+    if (error) throw error;
+    supabase.functions.invoke("send-kiss", { body: { voice: data.id } }).catch(() => {});
+    closeSheet();
+    eggToast("Voice note sent");
+    loadVoiceNotes();
+  } catch (ex) {
+    document.getElementById("vn-error").textContent = "Didn't send. " + (ex.message || ex);
+    send.disabled = false; send.textContent = "Send";
+  }
+});
+// Stop the microphone and any playback when a sheet closes
+sheet.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) { voiceRecorder?.stop(); pcRecorder?.stop(); stopPlaying(); } });
+
+// ----- Voice memo on a postcard -----
+let pcRecorder = null, pcVoice = null;
 
 // ---------- LANDING CELEBRATION ----------
 // Once per phone, when Josh's flight home has landed in the last 12 hours.
@@ -2114,7 +2817,7 @@ function confettiBurst() {
 
 function maybeCelebrate(demo) {
   const now = Date.now();
-  const f = flights.find((x) =>
+  const f = (demo ? flights : allFlights.filter((x) => travelerOf(x) !== meTraveler())).find((x) =>
     HOME_AIRPORTS.includes(x.destination) && phaseOf(x) === "landed" &&
     now - new Date(arrivalTime(x)).getTime() < 12 * 3600000
   );
@@ -2123,6 +2826,7 @@ function maybeCelebrate(demo) {
   if (!demo) {
     try { if (localStorage.getItem(key)) return; } catch { /* storage blocked: still celebrate */ }
   }
+  document.getElementById("celebrate-title").textContent = `${nameOf(f)} is home!`;
   document.getElementById("celebrate-sub").textContent =
     `Landed at ${f.destination} · ${formatAt(arrivalTime(f), null, false)}`;
   document.getElementById("celebrate").classList.remove("hidden");
@@ -2219,7 +2923,7 @@ function demoFlights(mode) {
 
 function demoMode() {
   const h = location.hash.replace("#", "");
-  if (h === "demo" || h === "demo-almost") return "air";
+  if (h === "demo" || h === "demo-almost" || h === "demo-arc") return "air";
   if (h === "demo-before") return "before";
   if (h === "demo-landed") return "landed";
   if (h === "demo-home") return "home";
@@ -2231,8 +2935,13 @@ async function loadFlights() {
   const mode = demoMode();
   document.body.classList.toggle("demo", !!mode);
   if (mode) {
-    flights = demoFlights(mode);
-    stays = demoStays(mode);
+    allFlights = demoFlights(mode);
+    joshStays = demoStays(mode);
+    if (location.hash === "#demo-arc") {          // preview: Arc flying home, Josh at home
+      allFlights = demoFlights("air").map((f) => ({ ...f, traveler: "arc", origin: "MCO", destination: "BWI", originLat: 28.4312, originLon: -81.3081, destinationLat: 39.1754, destinationLon: -76.6683, lat: 33.9, lon: -79.2, heading: 25 }));
+      joshStays = [];
+    }
+    applyFocus();
     render();
     renderMap(pickHero(flights));
     if (mode === "home") maybeCelebrate(true);
@@ -2249,13 +2958,16 @@ async function loadFlights() {
     document.getElementById("hero").innerHTML = `<p class="error">${error.message}</p>`;
     return;
   }
-  hiddenFlights = data.filter((f) => f.hidden);   // removed in the app (only Josh sees them, in a list)
-  flights = data.filter((f) => !f.hidden);
+  // Mom (family) only follows Josh
+  const visible = data.filter((f) => !isFamily || travelerOf(f) === "josh");
+  hiddenFlights = visible.filter((f) => f.hidden && (isJoshMe() || travelerOf(f) === "arc"));   // removed in the app
+  allFlights = visible.filter((f) => !f.hidden);
   const since = new Date(Date.now() - 86400000).toISOString();
   const stayRes = await supabase.from("stays").select("*").gt("check_out", since).order("check_in");
   const allStays = stayRes.error ? [] : stayRes.data;        // no stays table yet = no stays
   hiddenStays = allStays.filter((s) => s.hidden);            // removed in the app
-  stays = dropOverlaps(allStays.filter((s) => !s.hidden));
+  joshStays = dropOverlaps(allStays.filter((s) => !s.hidden));
+  applyFocus();
   saveSnapshot();
   render();
   renderMap(pickHero(flights)); // the map only redraws when new data comes in
@@ -2343,14 +3055,15 @@ function clearBadge() {
 // then swaps in fresh data a moment later (or keeps it if there is no signal).
 const SNAPSHOT_KEY = "jt-snapshot-v1";
 function saveSnapshot() {
-  try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ flights, stays, at: Date.now() })); } catch { /* storage off */ }
+  try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ flights: allFlights, stays: joshStays, at: Date.now() })); } catch { /* storage off */ }
 }
 function showSnapshot() {
   try {
     const snap = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || "null");
     if (!snap || demoMode()) return false;
-    flights = snap.flights || [];
-    stays = dropOverlaps(snap.stays || []);
+    allFlights = (snap.flights || []).filter((f) => !isFamily || travelerOf(f) === "josh");
+    joshStays = dropOverlaps(snap.stays || []);
+    applyFocus();
     render();
     return true;
   } catch { return false; }
@@ -2380,12 +3093,16 @@ function startRealtime() {
       .on("postgres_changes", { event: "*", schema: "public", table: "postcards" }, debounce(loadPostcards))
       .on("postgres_changes", { event: "*", schema: "public", table: "postcard_likes" }, debounce(loadPostcards))
       .on("postgres_changes", { event: "*", schema: "public", table: "postcard_comments" }, debounce(() => { loadPostcards(); loadComments(); }))
+      .on("postgres_changes", { event: "*", schema: "public", table: "water_logs" }, debounce(loadWater))
+      .on("postgres_changes", { event: "*", schema: "public", table: "hand_holds" }, debounce(loadHands))
+      .on("postgres_changes", { event: "*", schema: "public", table: "voice_notes" }, debounce(loadVoiceNotes))
       .subscribe();
   }
 }
 function stopRealtime() {
   if (channel) { supabase.removeChannel(channel); channel = null; }
   if (pcChannel) { supabase.removeChannel(pcChannel); pcChannel = null; }
+  leaveHandsRoom();
 }
 
 // ---------- MILESTONE NOTES ----------
@@ -3079,9 +3796,12 @@ sillyInput.addEventListener("change", async () => {
 
 // ---------- ALMOST THERE ----------
 // Not an easter egg: a pop-up once per flight, while Josh's flight home is in the air.
+const meTraveler = () => (isJoshMe() ? "josh" : isFamily ? "family" : "arc");
+const nameOf = (f) => (travelerOf(f) === "arc" ? ARC_NAME : "Josh");
+const hisOf = (f) => (travelerOf(f) === "arc" ? "her" : "his");
 function maybeAlmostThere(force = false) {
-  if (!force && myName.toLowerCase() === "josh") return;
-  const f = flights.find((x) => phaseOf(x) === "air" && (force || HOME_AIRPORTS.includes(x.destination)));
+  const list = force ? flights : allFlights.filter((x) => travelerOf(x) !== meTraveler());   // someone else flying home
+  const f = list.find((x) => phaseOf(x) === "air" && (force || HOME_AIRPORTS.includes(x.destination)));
   if (!f || document.querySelector(".almost")) return;
   const key = `jt-almost-${f.flightNumber}-${f.date}`;
   if (!force) {
@@ -3099,7 +3819,7 @@ function maybeAlmostThere(force = false) {
         <span class="almost-home">${SCORE_ICON.kiss}</span>
       </div>
       <h1 class="almost-title">Almost there</h1>
-      <p class="almost-text">Josh is in the air and on his way home.</p>
+      <p class="almost-text">${nameOf(f)} is in the air and on ${hisOf(f)} way home.</p>
       <p class="almost-eta">Lands at ${escapeHtml(f.destination)} at ${formatAt(arrivalTime(f), null, false)}<br>in ${left}</p>
       <button type="button" class="almost-close">Can't wait</button>
     </div>`;
@@ -3210,7 +3930,7 @@ function showPi() {
 
 // 25. Touchdown: the app is open the second the countdown hits 00:00:00 while Josh is landing
 function maybeTouchdown(hero, msLeft) {
-  if (isFamily || isJoshMe() || document.hidden || msLeft > 0 || msLeft < -5000) return;
+  if (isFamily || isJoshMe() || travelerOf(hero) !== "josh" || document.hidden || msLeft > 0 || msLeft < -5000) return;
   const key = `jt-touchdown-${hero.flightNumber}-${hero.date}`;
   try { if (localStorage.getItem(key)) return; localStorage.setItem(key, "1"); } catch { return; }
   eggPop("touchdown", `
@@ -3555,7 +4275,7 @@ async function maybeShowWelcome() {
 // ---------- WHAT'S NEW (Arc) / WELCOME (Mom) ----------
 // Shows once per phone. Change APP_VERSION to show a new "What's new" after a future update.
 
-const APP_VERSION = "3.4";
+const APP_VERSION = "4.0";
 const INTRO_ICON = {
   heart: `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 20C7 16 4 13 4 9.5 4 7 6 5 8.3 5c1.6 0 3 1 3.7 2.4"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="0.1 3.2" d="M12 7.4C12.7 6 14.1 5 15.7 5 18 5 20 7 20 9.5c0 3.5-3 6.5-8 10.5"/></svg>`,
   bed: ICON.bed, cal: ICON.calendar, clock: ICON.clock, pin: ICON.pin, home: ICON.home,
@@ -3599,9 +4319,10 @@ function showIntro(kind) {
       <p class="kicker">JoshTracker ${APP_VERSION}</p>
       <h2>What's new</h2>
       <ul class="tour">
-        ${introItem(INTRO_ICON.mail, "Big photos", "Tap a postcard photo to see it full screen. Pinch or double-tap to zoom. Swipe down to close.")}
-        ${introItem(INTRO_ICON.bolt, "Faster alerts", "Kisses, hugs, punches, and flight alerts now come through right away, even when a phone is asleep.")}
-        ${introItem(INTRO_ICON.egg, "More easter eggs", "4 more are hidden. These ones are harder.")}
+        ${introItem(INTRO_ICON.plane, "Your flights too", "Add your own flights with + Add a flight. Josh gets the alerts, and a switch at the top shows whose trip you're looking at.")}
+        ${introItem(INTRO_ICON.heart, "Hold hands", "Reach out any time, or both press and hold the hands at the same time.")}
+        ${introItem(INTRO_ICON.trophy, "Water competition", "Tap your bottle every time you finish it. The winner is announced Sunday night.")}
+        ${introItem(INTRO_ICON.mail, "Voice notes", "Send Josh your voice, on its own or on a postcard. Up to 60 seconds.")}
       </ul>`;
   introEl.innerHTML = `
     <div class="welcome-inner">
@@ -3632,7 +4353,7 @@ function startTimers() {
   timers.push(setInterval(render, 1000));        // update countdowns every second
   // Realtime brings changes at once; this slower refresh is only a safety net
   timers.push(setInterval(loadFlights, 5 * 60000));
-  if (!isFamily) timers.push(setInterval(() => { loadVisit(); loadScores(); loadRecent(); }, 5 * 60000));
+  if (!isFamily) timers.push(setInterval(() => { loadVisit(); loadScores(); loadRecent(); loadWater(); }, 5 * 60000));
 }
 function stopTimers() {
   timers.forEach(clearInterval);
@@ -3651,6 +4372,9 @@ async function showCorrectView() {
       loadVisit();
       loadScores(); loadRecent();
       loadPostcards();
+      loadWater();
+      loadHands();
+      loadVoiceNotes();
       checkMilestones();
       loadCoupons();
       loadEggs();
@@ -3713,7 +4437,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.body.classList.contains("sheet-open")) return;   // e.g. back from the photo picker: don't redraw behind the sheet
   maybeNightOwl();
   loadFlights();
-  if (!isFamily) { loadScores(); loadRecent(); loadPostcards(); loadVisit(); checkMilestones(); }
+  if (!isFamily) { loadScores(); loadRecent(); loadPostcards(); loadVisit(); checkMilestones(); loadWater(); loadHands(); loadVoiceNotes(); }
+});
+// The hands room: only while the app is on screen
+document.addEventListener("visibilitychange", () => {
+  if (!timers.length || isFamily) return;
+  if (document.hidden) leaveHandsRoom(); else joinHandsRoom();
 });
 
 window.addEventListener("hashchange", () => { if (timers.length) loadFlights(); });

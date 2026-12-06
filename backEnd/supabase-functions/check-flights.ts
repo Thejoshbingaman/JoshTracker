@@ -155,17 +155,29 @@ async function checkFlight(f: any) {
 
 // ================= ALERTS =================
 
+// Arc's name (from her account), for alerts about her flights
+let ARC_NAME = "Arc";
+async function arcName() {
+  const { data: users } = await supabase.auth.admin.listUsers();
+  const adminId = Deno.env.get("ADMIN_USER_ID");
+  const arc = (users?.users || []).find((u: any) => u.id !== adminId && u.app_metadata?.role !== "family");
+  return arc?.user_metadata?.name || "Arc";
+}
+
 // Send one alert to every phone that turned alerts on
 // Flight alerts are for her: once anyone besides Josh has alerts on, Josh's phones are skipped.
 // (Problem alerts and kisses are handled elsewhere and still reach Josh.)
-async function sendToAll(payload: any) {
+// For Arc's flights (added by hand), only Josh's phones get the alerts.
+async function sendToAll(payload: any, traveler = "josh") {
   const { data: all } = await supabase.from("push_subscriptions").select("*");
   const adminId = Deno.env.get("ADMIN_USER_ID");
   // Family accounts (Mom) chose no alerts
   const { data: users } = await supabase.auth.admin.listUsers();
   const family = new Set((users?.users || []).filter((u: any) => u.app_metadata?.role === "family").map((u: any) => u.id));
   const others = (all || []).filter((s: any) => s.user_id !== adminId && !family.has(s.user_id));
-  const subs = (all || []).filter((s: any) => !family.has(s.user_id)); // Josh + Arc, never Mom
+  const subs = traveler === "arc"
+    ? (all || []).filter((s: any) => s.user_id === adminId)          // her flight: Josh only
+    : (all || []).filter((s: any) => !family.has(s.user_id));        // his flight: Josh + Arc, never Mom
   let sent = 0;
   for (const s of subs || []) {
     try {
@@ -194,17 +206,21 @@ async function alertsFor(f: any) {
   const inAir = !landed && (["Departed", "EnRoute", "Approaching"].includes(status) || !!f.actualDepartureUtc);
   const dest = city(f.destination);
   const goingHome = HOME_AIRPORTS.includes(f.destination);
+  const arc = f.traveler === "arc";
+  const who = arc ? (ARC_NAME || "Arc") : "Josh";
+  const whose = `${who}'s`, he = arc ? "She" : "He", his = arc ? "Her" : "His", hisL = arc ? "her" : "his";
+  const yourTime = arc ? "Eastern" : "your time";
 
   async function send(flag: string, title: string, body: string) {
-    await sendToAll({ title, body, tag: `${f.flightNumber}-${f.date}` });
+    await sendToAll({ title, body, tag: `${f.flightNumber}-${f.date}` }, f.traveler);
     flags[flag] = true;
     log.push(`${f.flightNumber}: sent "${title}"`);
   }
 
   // 1. Canceled
   if ((status === "Canceled" || status === "CanceledUncertain") && !f.notifiedCanceled) {
-    await send("notifiedCanceled", "Josh's flight was canceled",
-      `${f.flightNumber} ${f.origin} → ${f.destination}. He'll share a new plan soon.`);
+    await send("notifiedCanceled", `${whose} flight was canceled`,
+      `${f.flightNumber} ${f.origin} → ${f.destination}. ${he}'ll share a new plan soon.`);
   }
 
   // 2. Flight tomorrow: at 7 PM HER time (Eastern) the evening before his departure day
@@ -216,8 +232,8 @@ async function alertsFor(f: any) {
     const sevenPmBefore = Date.UTC(y, m - 1, d - 1, 19, 0) + etOffset * 60000;
     const toDeparture = minutesUntil(departureTime(f));
     if (Date.now() >= sevenPmBefore && toDeparture > 120) {
-      await send("notifiedTomorrow", "Josh flies tomorrow",
-        `${f.origin} → ${f.destination}, ${dayAndTime(departureTime(f))} your time. Flight ${f.flightNumber}.`);
+      await send("notifiedTomorrow", `${who} flies tomorrow`,
+        `${f.origin} → ${f.destination}, ${dayAndTime(departureTime(f))} ${yourTime}. Flight ${f.flightNumber}.`);
     }
   }
 
@@ -225,7 +241,7 @@ async function alertsFor(f: any) {
   if (!f.notifiedBoarding && !inAir && !landed && !["Canceled", "CanceledUncertain", "Diverted"].includes(status)) {
     const toDeparture = minutesUntil(departureTime(f));
     if (status === "Boarding" || (toDeparture <= 35 && toDeparture > -15)) {
-      await send("notifiedBoarding", "Josh is boarding",
+      await send("notifiedBoarding", `${who} is boarding`,
         `Flight ${f.flightNumber} to ${dest} leaves at ${localTime(departureTime(f))}.`);
     }
   }
@@ -235,10 +251,10 @@ async function alertsFor(f: any) {
     const delay = Math.round((new Date(f.revisedDepartureUtc).getTime() - new Date(f.departureUtc).getTime()) / 60000);
     if (delay >= 15 && delay - (f.notifiedDelayMinutes || 0) >= 15) {
       await sendToAll({
-        title: "Josh's flight is delayed",
+        title: `${whose} flight is delayed`,
         body: `${f.flightNumber} now leaves at ${localTime(f.revisedDepartureUtc, f.departureLocal)} (${delay} min late).`,
         tag: `${f.flightNumber}-${f.date}`,
-      });
+      }, f.traveler);
       flags.notifiedDelayMinutes = delay;
       log.push(`${f.flightNumber}: sent delay ${delay} min`);
     }
@@ -250,15 +266,15 @@ async function alertsFor(f: any) {
       flags.notifiedDeparted = true; // too late to matter; skip it
     } else {
       flags.notifiedBoarding = true; // no boarding alert after he's already left
-      await send("notifiedDeparted", "Josh is on his way",
-        `His plane left the gate. Lands in ${dest} around ${localTime(arrivalTime(f))}.`);
+      await send("notifiedDeparted", `${who} is on ${hisL} way`,
+        `${his} plane left the gate. Lands in ${dest} around ${localTime(arrivalTime(f))}.`);
     }
   }
 
   // 6. Landed
   if (landed && !f.notifiedLanded) {
     flags.notifiedLanding = true;
-    await send("notifiedLanded", goingHome ? "Josh is home!" : "Josh has landed",
+    await send("notifiedLanded", goingHome ? `${who} is home!` : `${who} has landed`,
       `Landed in ${dest} at ${localTime(arrivalTime(f), f.arrivalLocal)}.`);
   }
 
@@ -282,6 +298,7 @@ Deno.serve(async (req) => {
 
     // 1. Live checks for flights that are close
     const { data: before, error } = await supabase.from("flights").select("*").not("hidden", "is", true);   // hidden = removed in the app
+    ARC_NAME = await arcName();
     if (error) throw error;
     const results: string[] = [];
     // {"force": true} = check every flight in the next 2 days right now (for testing)

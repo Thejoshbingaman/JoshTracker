@@ -7,6 +7,11 @@
 //   {"preview": true}  = return the message, send nothing
 //   {"test": true}     = send it to Josh's phones only
 //   {"force": true}    = send it to Arc now, whatever the time
+//
+// Water: every Sunday at 8 PM Eastern, both of you get the week's water winner.
+//   {"water": "preview"} = return the water message, send nothing
+//   {"water": "test"}    = send the water message to Josh's phones only
+//   {"water": "force"}   = send the water message to both now
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3";
@@ -46,7 +51,7 @@ const isSundayET = () => dow(Date.now()) === "Sun";
 
 // ---------- build the message ----------
 async function buildPreview() {
-  const { data: flights } = await supabase.from("flights").select("*").not("hidden", "is", true).order("departureUtc");
+  const { data: flights } = await supabase.from("flights").select("*").not("hidden", "is", true).eq("traveler", "josh").order("departureUtc");
   const { data: stays } = await supabase.from("stays").select("*").not("hidden", "is", true).order("check_in");
 
   // The 7 days from tomorrow (Monday) through next Sunday, at midday to dodge DST edges
@@ -126,11 +131,49 @@ async function send(payload: any, onlyJosh: boolean) {
   return sent;
 }
 
+// ---------- water: this week's winner (Monday 00:00 to now, Eastern) ----------
+function etMidnightUtc(day: string) {
+  const guess = Date.parse(`${day}T12:00:00Z`);
+  const asUtc = Date.parse(new Date(guess).toLocaleString("en-US", { timeZone: "UTC" }));
+  const asNY = Date.parse(new Date(guess).toLocaleString("en-US", { timeZone: TZ }));
+  return new Date(Date.parse(`${day}T00:00:00Z`) + (asUtc - asNY));
+}
+async function buildWater() {
+  const today = dayKey(Date.now());
+  const d = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const monday = new Date(Date.parse(`${today}T12:00:00Z`) - ((d + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  const { data: rows } = await supabase.from("water_logs").select("user_id, oz").gte("created_at", etMidnightUtc(monday).toISOString());
+  const adminId = Deno.env.get("ADMIN_USER_ID");
+  const { data: users } = await supabase.auth.admin.listUsers();
+  const arc = (users?.users || []).find((u: any) => u.id !== adminId && u.app_metadata?.role !== "family");
+  const arcName = arc?.user_metadata?.name || "Arc";
+  const josh = (rows || []).filter((r: any) => r.user_id === adminId).reduce((t: number, r: any) => t + Number(r.oz), 0);
+  const her = (rows || []).filter((r: any) => r.user_id !== adminId).reduce((t: number, r: any) => t + Number(r.oz), 0);
+  const days = ((d + 6) % 7) + 1;
+  const avg = (n: number) => Math.round(n / days);
+  const r = (n: number) => Math.round(n);
+  if (josh + her === 0) return { title: "Water week: nobody drank?", body: "0 oz this week. Next week, both of you: drink up." };
+  const winner = her > josh ? arcName : josh > her ? "Josh" : null;
+  return {
+    title: winner ? `${winner} wins the water week` : "The water week is a tie",
+    body: `${arcName}: ${r(her)} oz (${avg(her)} a day) · Josh: ${r(josh)} oz (${avg(josh)} a day).` +
+      (winner ? ` ${winner === "Josh" ? arcName : "Josh"}, you know what to do next week.` : ""),
+  };
+}
+
 Deno.serve(async (req) => {
   let body: any = {};
   try { body = await req.json(); } catch { /* no body */ }
 
   try {
+    // Water winner: Sunday 8 PM Eastern (or a test)
+    if (body.water || (isSundayET() && etHour() === 20)) {
+      const w = await buildWater();
+      if (body.water === "preview") return Response.json({ ok: true, ...w });
+      const sent = await send({ ...w, tag: "water-week" }, body.water === "test");
+      return Response.json({ ok: true, sent, ...w });
+    }
+
     const msg = await buildPreview();
     if (body.preview) return Response.json({ ok: true, ...msg });
 
