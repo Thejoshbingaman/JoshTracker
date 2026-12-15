@@ -1319,3 +1319,21 @@ body[data-tab="settings"] [data-tab]:not([data-tab="settings"]) { display: none 
 .swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .swatch { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid rgba(255,255,255,0.15); box-shadow: none; }
 .swatch.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,0.18); }
+
+/* ---------- Profile card (tap someone's photo) ---------- */
+[data-score-avatar], [data-who], [data-vn-who] { cursor: pointer; }
+#score-card { margin-bottom: 18px; }
+.prof { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.prof-photo { width: 120px; height: 120px; padding: 0; font-size: 44px; box-shadow: 0 10px 30px rgba(255, 69, 69, 0.25); cursor: zoom-in; }
+.prof-name { margin-top: 14px; }
+.prof-email { margin-top: 2px; font-size: 14px; color: var(--red-soft); text-decoration: none; word-break: break-all; }
+.prof-email.muted { color: var(--faint); }
+.prof-stats { width: 100%; margin-top: 18px; text-align: left; }
+.prof-head { margin: 14px 2px 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.prof-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.prof-grid.two { grid-template-columns: repeat(2, 1fr); }
+.prof-stat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 14px; background: rgba(255,255,255,0.05); }
+.prof-stat svg { width: 18px; height: 18px; color: var(--red-soft); }
+.prof-stat strong { font-family: var(--font-mono); font-size: 20px; }
+.prof-stat span { font-size: 12px; color: var(--muted); }
+.prof-frame { width: min(86vw, 360px); height: min(86vw, 360px); }

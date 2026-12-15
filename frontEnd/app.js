@@ -1077,6 +1077,7 @@ async function loadMe() {
   isFamily = user?.app_metadata?.role === "family" || location.hash === "#demo-family"; // #demo-family = preview Mom's view
   document.body.classList.toggle("family", isFamily);
   myId = user?.id || null;
+  myEmail = user?.email || "";
   document.getElementById("me-avatar").textContent = (myName || "?").slice(0, 1).toUpperCase();
   document.getElementById("me-hi").textContent = myName ? `Hi, ${myName}` : "Hi";
   document.getElementById("ping-title").textContent = `Send ${otherName()} something`;
@@ -1088,6 +1089,7 @@ async function loadMe() {
 // saved in a private Supabase folder, and shown to the other person too.
 
 let myId = null;
+let myEmail = "";
 let profiles = [];            // [{ id, name, avatar_path, is_family, updated_at }]
 const photoUrls = {};         // profile id -> temporary link to the photo
 
@@ -1116,7 +1118,7 @@ const arcProfile = () => profiles.find((p) => (p.name || "").toLowerCase() !== "
 async function loadProfiles() {
   if (myId) {
     // Make sure my own row exists (name and family flag kept current)
-    await supabase.from("profiles").upsert({ id: myId, name: myName, is_family: isFamily }, { onConflict: "id", ignoreDuplicates: false });
+    await supabase.from("profiles").upsert({ id: myId, name: myName, is_family: isFamily, ...(myEmail ? { email: myEmail } : {}) }, { onConflict: "id", ignoreDuplicates: false });
   }
   const { data } = await supabase.from("profiles").select("*");
   profiles = data || [];
@@ -3087,6 +3089,90 @@ document.getElementById("settings-body").addEventListener("click", async (e) => 
   if (what === "whatsnew") showIntro("whatsnew");
 });
 
+// ---------- PROFILE CARD ----------
+// Tap someone's photo (scoreboard, recent, kiss back): their photo, name, email, and their numbers.
+let profileTimer = null;
+function profileTapped(who) {
+  clearTimeout(profileTimer);
+  // Wait a moment: 10 fast taps on Josh's photo is an easter egg, so don't open on the first tap
+  profileTimer = setTimeout(() => openProfile(who), 450);
+}
+async function openProfile(who) {
+  if (document.querySelector(".silly")) return;              // the egg opened instead
+  const p = who === "Josh" ? joshProfile() : arcProfile();
+  const josh = who === "Josh";
+  const name = josh ? "Josh" : ARC_NAME;
+  openSheet(`
+    <div class="prof">
+      <button type="button" class="prof-photo avatar" data-prof-photo aria-label="See ${name}'s photo">${name.slice(0, 1)}</button>
+      <h2 class="sheet-title prof-name">${escapeHtml(p?.name || name)}</h2>
+      ${p?.email ? `<a class="prof-email" href="mailto:${escapeHtml(p.email)}">${escapeHtml(p.email)}</a>` : `<span class="prof-email muted">Email shows after ${name} opens the app once</span>`}
+      <div class="prof-stats" id="prof-stats"><p class="sheet-note">Counting…</p></div>
+    </div>`);
+  const photoEl = document.querySelector("[data-prof-photo]");
+  paintAvatar(photoEl, p, name);
+  photoEl.addEventListener("click", async () => {
+    const url = await photoUrl(p);
+    if (!url) return;
+    const el = document.createElement("div");
+    el.className = "silly prof-big";
+    el.innerHTML = `<div class="silly-inner"><div class="silly-frame prof-frame"><img src="${url}" alt=""></div><span class="silly-sub">Tap anywhere to close</span></div>`;
+    document.body.appendChild(el);
+    el.addEventListener("click", () => el.remove());
+  });
+
+  // Their numbers
+  const sent = (type) => {
+    let q = supabase.from("pings").select("id", { count: "exact", head: true }).eq("type", type);
+    q = josh ? q.ilike("sender_name", "josh") : q.not("sender_name", "ilike", "josh");
+    return q.then(({ count }) => count || 0);
+  };
+  const id = p?.id;
+  const sumOz = async (since) => {
+    if (!id) return 0;
+    let q = supabase.from("water_logs").select("oz").eq("user_id", id).limit(10000);
+    if (since) q = q.gte("created_at", since.toISOString());
+    const { data } = await q;
+    return (data || []).reduce((t, r) => t + Number(r.oz), 0);
+  };
+  const countRows = (table, col) => id
+    ? supabase.from(table).select("id", { count: "exact", head: true }).eq(col, id).then(({ count }) => count || 0)
+    : Promise.resolve(0);
+  const [k, h, pu, wToday, wWeek, wAll, cards, voices] = await Promise.all([
+    sent("kiss"), sent("hug"), sent("punch"),
+    sumOz(etMidnight(dayKeyET(Date.now()))), sumOz(weekStartET()), sumOz(null),
+    countRows("postcards", "sender_id"), countRows("voice_notes", "sender_id"),
+  ]);
+  const box = document.getElementById("prof-stats");
+  if (!box) return;
+  const stat = (icon, num, label) => `<div class="prof-stat">${icon}<strong>${num}</strong><span>${label}</span></div>`;
+  const oz = (n) => `${Math.round(n)}`;
+  box.innerHTML = `
+    <p class="prof-head">Sent, all time</p>
+    <div class="prof-grid">
+      ${stat(SCORE_ICON.kiss, k, k === 1 ? "kiss" : "kisses")}
+      ${stat(SCORE_ICON.hug, h, h === 1 ? "hug" : "hugs")}
+      ${stat(SCORE_ICON.punch, pu, pu === 1 ? "punch" : "punches")}
+    </div>
+    <p class="prof-head">Water</p>
+    <div class="prof-grid">
+      ${stat("", oz(wToday), "oz today")}
+      ${stat("", oz(wWeek), "oz this week")}
+      ${stat("", oz(wAll), "oz all time")}
+    </div>
+    <p class="prof-head">Also</p>
+    <div class="prof-grid two">
+      ${stat(MIC_ICON, voices, voices === 1 ? "voice note" : "voice notes")}
+      ${stat("", cards, cards === 1 ? "postcard" : "postcards")}
+    </div>`;
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-score-avatar], [data-who], [data-vn-who]");
+  if (!a || isFamily || a.closest("#who-switch") || a.closest(".sheet")) return;
+  const who = a.dataset.scoreAvatar || a.dataset.who || a.dataset.vnWho;
+  if (who === "Josh" || who === "Arc") profileTapped(who);
+});
+
 // ---------- LANDING CELEBRATION ----------
 // Once per phone, when Josh's flight home has landed in the last 12 hours.
 
@@ -4040,7 +4126,7 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest('[data-score-avatar="Josh"], [data-who="Josh"]');
   if (!a || isFamily) return;
   a.classList.remove("wiggle"); void a.offsetWidth; a.classList.add("wiggle");
-  if (photoTaps()) showSillyPhoto();
+  if (photoTaps()) { clearTimeout(profileTimer); showSillyPhoto(); }
 });
 async function sillyUrl() {
   const p = joshProfile();
