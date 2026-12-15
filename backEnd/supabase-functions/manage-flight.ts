@@ -15,6 +15,64 @@ const cors = {
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const reply = (body: any, status = 200) => Response.json(body, { status, headers: cors });
 
+
+// ---------- Backup lookup: FlightAware ----------
+// The main flight data (AeroDataBox) sometimes lists only the first leg of a flight number
+// (example: WN1638 Midway → Detroit, but not Detroit → Baltimore). FlightAware has every leg,
+// but only from 2 days before the flight. Costs 1 FlightAware call (+ free airport lookups).
+function localString(utcIso: string, tz: string) {
+  const d = new Date(utcIso);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  const asLocal = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  const off = Math.round((asLocal - Math.floor(d.getTime() / 60000) * 60000) / 60000);   // minutes
+  const sign = off < 0 ? "-" : "+";
+  const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, "0"), mm = String(Math.abs(off) % 60).padStart(2, "0");
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${sign}${hh}:${mm}`;
+}
+async function airportSpot(iata: string) {
+  try {
+    const res = await fetch(`https://aerodatabox.p.rapidapi.com/airports/iata/${iata}`, {
+      headers: { "X-RapidAPI-Key": Deno.env.get("AERODATABOX_API_KEY")!, "X-RapidAPI-Host": "aerodatabox.p.rapidapi.com" },
+    });
+    const a = res.ok ? await res.json() : null;
+    return { lat: a?.location?.lat ?? null, lon: a?.location?.lon ?? null };
+  } catch { return { lat: null, lon: null }; }
+}
+// Returns a flights row (without id) or null
+async function lookupFlightAware(flightNumber: string, date: string, origin: string) {
+  const key = Deno.env.get("FLIGHTAWARE_API_KEY");
+  if (!key) return null;
+  const start = new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 19) + "Z";
+  const end = new Date(Date.parse(`${date}T00:00:00Z`) + 2 * 86400000).toISOString().slice(0, 19) + "Z";
+  await admin.from("api_calls").insert({ api: "flightaware" }).then(() => {}, () => {});
+  const res = await fetch(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(flightNumber)}?ident_type=designator&start=${start}&end=${end}`,
+    { headers: { "x-apikey": key } });
+  if (!res.ok) return null;
+  const list = (await res.json())?.flights || [];
+  const fl = list.find((x: any) => x.origin?.code_iata === origin && x.scheduled_out &&
+    localString(x.scheduled_out, x.origin.timezone || "America/New_York").slice(0, 10) === date);
+  if (!fl) return null;
+  const dest = fl.destination?.code_iata;
+  const [o, d] = await Promise.all([airportSpot(origin), airportSpot(dest)]);
+  const arr = fl.scheduled_in || fl.scheduled_on;
+  return {
+    flightNumber,
+    date,
+    origin,
+    destination: dest,
+    originLat: o.lat, originLon: o.lon, destinationLat: d.lat, destinationLon: d.lon,
+    departureUtc: fl.scheduled_out,
+    departureLocal: localString(fl.scheduled_out, fl.origin.timezone || "America/New_York"),
+    arrivalUtc: arr,
+    arrivalLocal: localString(arr, fl.destination?.timezone || "America/New_York"),
+    status: "Expected",
+    aircraft: fl.aircraft_type || null,
+    airline: fl.operator || null,
+  };
+}
+
 // Look up the flight on AeroDataBox (the same lookup the calendar sync uses) and save it
 async function addFlight(flightNumber: string, date: string, origin: string, traveler: string) {
   const res = await fetch(`https://aerodatabox.p.rapidapi.com/flights/number/${flightNumber}/${date}`, {
@@ -23,16 +81,28 @@ async function addFlight(flightNumber: string, date: string, origin: string, tra
       "X-RapidAPI-Host": "aerodatabox.p.rapidapi.com",
     },
   });
-  if (!res.ok) throw new Error(`Flight lookup failed (${res.status}). Check the flight number and date.`);
-  const text = await res.text();
+  if (!res.ok && res.status !== 404) throw new Error(`Flight lookup failed (${res.status}). Check the flight number and date.`);
+  const text = res.ok ? await res.text() : "";
   const segments = text ? JSON.parse(text) : [];
-  if (!segments.length) throw new Error(`No flight ${flightNumber} found on ${date}.`);
   const seg = origin
     ? segments.find((s: any) => s.departure.airport.iata === origin)
     : segments[0];
   if (!seg) {
+    // Backup: FlightAware has every leg (but only from 2 days before the flight)
+    if (origin) {
+      const faRow = await lookupFlightAware(flightNumber, date, origin);
+      if (faRow) {
+        const { data, error } = await admin.from("flights")
+          .upsert({ ...faRow, manual: true, hidden: false, traveler }, { onConflict: "flightNumber,date,traveler" }).select("id").single();
+        if (error) throw new Error("Database error: " + error.message);
+        return { id: data.id, route: `${faRow.origin} → ${faRow.destination}` };
+      }
+    }
     const from = segments.map((s: any) => s.departure.airport.iata).join(", ");
-    throw new Error(`${flightNumber} on ${date} does not leave from ${origin}. It leaves from: ${from}.`);
+    const soon = (Date.parse(`${date}T12:00:00Z`) - Date.now()) / 86400000 > 1.5
+      ? " The backup flight data can only see it from 2 days before. Try again then." : "";
+    if (!segments.length) throw new Error(`No flight ${flightNumber} found on ${date}.${soon}`);
+    throw new Error(`${flightNumber} on ${date} does not leave from ${origin || "there"}. It leaves from: ${from}.${soon}`);
   }
   const row = {
     flightNumber,

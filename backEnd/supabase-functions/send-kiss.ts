@@ -120,12 +120,82 @@ Deno.serve(async (req) => {
       return Response.json({ ok: true, sent }, { headers: cors });
     }
 
-    // ---------- 4.0: hands, water, voice notes ----------
+    // The other person's phones (never family)
     const partnerSubs = async () => {
       const family = await familyIds();
       const { data: all } = await admin.from("push_subscriptions").select("*");
       return (all || []).filter((s: any) => s.user_id !== user.id && !family.has(s.user_id));
     };
+
+    // ---------- 4.1: timeout (Arc puts Josh in timeout) ----------
+    const activeTimeout = async () => {
+      const { data } = await admin.from("timeouts").select("*").is("ended_at", null)
+        .gt("ends_at", new Date().toISOString()).order("started_at", { ascending: false }).limit(1);
+      return data?.[0] || null;
+    };
+    const joshSubsNow = async () => (await admin.from("push_subscriptions").select("*").eq("user_id", adminId)).data || [];
+    const fmtLen = (min: number) => min >= 1440 ? `${Math.round(min / 144) / 10} day${min >= 2880 ? "s" : ""}`
+      : min >= 60 ? `${Math.round(min / 6) / 10} hour${min >= 120 ? "s" : ""}` : `${min} minute${min === 1 ? "" : "s"}`;
+
+    // Start: {"timeout": {"minutes": 30, "reason": "..."}}  (Arc only)
+    if (body.timeout) {
+      if (isJosh) return Response.json({ ok: false, error: "Nice try" }, { status: 403, headers: cors });
+      const minutes = Math.round(Number(body.timeout.minutes));
+      if (!(minutes >= 1 && minutes <= 10080)) return Response.json({ ok: false, error: "Pick 1 minute to 7 days" }, { status: 400, headers: cors });
+      const reason = String(body.timeout.reason || "").slice(0, 80).trim() || null;
+      const now = new Date();
+      await admin.from("timeouts").update({ ended_at: now.toISOString(), end_notified: true }).is("ended_at", null);   // replaces any old one
+      const { error } = await admin.from("timeouts").insert({
+        user_id: adminId, set_by: user.id, minutes, reason,
+        started_at: now.toISOString(), ends_at: new Date(now.getTime() + minutes * 60000).toISOString(),
+      });
+      if (error) return Response.json({ ok: false, error: error.message }, { status: 400, headers: cors });
+      await push(await joshSubsNow(), {
+        title: `${name} put you in timeout`,
+        body: `${fmtLen(minutes)}. ${reason ? `"${reason}"` : "Think about what you did."} Only kisses and hugs until then.`,
+        tag: "timeout",
+      });
+      return Response.json({ ok: true }, { headers: cors });
+    }
+    // Let him out early: {"release": true}  /  add time: {"timeoutAdd": 15}  (Arc only)
+    if (body.release || body.timeoutAdd) {
+      if (isJosh) return Response.json({ ok: false, error: "Nice try" }, { status: 403, headers: cors });
+      const t = await activeTimeout();
+      if (!t) return Response.json({ ok: false, error: "He isn't in timeout" }, { status: 400, headers: cors });
+      if (body.release) {
+        await admin.from("timeouts").update({ ended_at: new Date().toISOString(), end_notified: true }).eq("id", t.id);
+        await push(await joshSubsNow(), { title: "You're out of timeout", body: `${name} let you out early. Behave.`, tag: "timeout" });
+      } else {
+        const add = Math.min(1440, Math.max(1, Math.round(Number(body.timeoutAdd))));
+        const ends = new Date(new Date(t.ends_at).getTime() + add * 60000).toISOString();
+        await admin.from("timeouts").update({ ends_at: ends, minutes: t.minutes + add }).eq("id", t.id);
+        await push(await joshSubsNow(), { title: `${name} added ${add} minutes to your timeout`, body: "Keep it up and she'll add more.", tag: "timeout" });
+      }
+      return Response.json({ ok: true }, { headers: cors });
+    }
+    // Beg for early release: {"beg": true}  (Josh only, once every 5 minutes)
+    if (body.beg) {
+      if (!isJosh) return Response.json({ ok: false, error: "Only Josh can beg" }, { status: 403, headers: cors });
+      const t = await activeTimeout();
+      if (!t) return Response.json({ ok: false, error: "You're not in timeout" }, { status: 400, headers: cors });
+      if (t.last_beg_at && Date.now() - new Date(t.last_beg_at).getTime() < 5 * 60000) {
+        return Response.json({ ok: false, error: "You just begged. Wait 5 minutes." }, { status: 429, headers: cors });
+      }
+      const begs = (t.beg_count || 0) + 1;
+      await admin.from("timeouts").update({ beg_count: begs, last_beg_at: new Date().toISOString() }).eq("id", t.id);
+      await push(await partnerSubs(), {
+        title: `${name} is begging to get out of timeout`,
+        body: begs === 1 ? "Let him out early, or let him wait." : `That's beg number ${begs}. Let him out, or let him wait.`,
+        tag: `timeout-beg-${Date.now()}`,
+      });
+      return Response.json({ ok: true }, { headers: cors });
+    }
+    // While Josh is in timeout, only kisses and hugs work for him
+    if (isJosh && (body.reach || body.grab || body.held || body.voice || body.type === "punch") && await activeTimeout()) {
+      return Response.json({ ok: false, error: "You're in timeout. Only kisses and hugs." }, { status: 403, headers: cors });
+    }
+
+    // ---------- 4.0: hands, water, voice notes ----------
 
     // Reach for the other person's hand: {"reach": true}
     if (body.reach) {

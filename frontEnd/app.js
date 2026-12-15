@@ -22,6 +22,7 @@ const CITY = {
   SLC: "Salt Lake City", CLE: "Cleveland", CMH: "Columbus", PIT: "Pittsburgh",
   IND: "Indianapolis", MKE: "Milwaukee", RDU: "Raleigh", CLT: "Charlotte",
   BOS: "Boston", LGA: "New York", DCA: "Washington", IAD: "Washington",
+  YYZ: "Toronto", YTZ: "Toronto", YUL: "Montreal", YVR: "Vancouver", YYC: "Calgary", YOW: "Ottawa", YEG: "Edmonton", YHZ: "Halifax", YWG: "Winnipeg", YQB: "Quebec City",
 };
 const city = (code) => CITY[code] || code;
 
@@ -1058,6 +1059,7 @@ function render() {
   renderHomeCard(hero);
   renderVisit();
   renderTimeline();
+  tickTimeout();
 }
 
 // ---------- WHO IS SIGNED IN ----------
@@ -1126,6 +1128,8 @@ async function loadProfiles() {
     renderWater();
   }
   if (myName.toLowerCase() === "josh") loadEggs();
+  if (!isFamily) { lastHandsHtml = ""; renderHands(); }                 // arm colors are on the profiles
+  if (currentTab === "settings") renderSettings();
 }
 
 function paintScoreAvatars() {
@@ -1392,6 +1396,7 @@ function renderPingBack(latest) {
   el.classList.remove("hidden");
   paintAvatar(el.querySelector(".avatar"), profiles.find((p) => p.id === latest.sender_id) || (fromJosh ? joshProfile() : arcProfile()), name);
   pingBackTimer = setTimeout(() => renderPingBack(latest), 30000);   // update the time, then hide after 5 minutes
+  tabDot("us", true);
 }
 document.getElementById("pingback").addEventListener("click", (e) => {
   const b = e.target.closest(".pb-send");
@@ -2375,10 +2380,11 @@ const ONE_HAND = (sleeve) => `
       <path d="M50 38h28a13 13 0 0 1 13 13v2a13 13 0 0 1-13 13H50z" fill="#ffcfb8" stroke="#2b1d18" stroke-width="2" stroke-linejoin="round"/>
       <path d="M60 39c2-9 8-14 15-12 5 2 4 8-1 12" fill="#ffcfb8" stroke="#2b1d18" stroke-width="2" stroke-linejoin="round"/>
       <path d="M76 47h13M76 53h14M76 59h12" stroke="#c98d76" stroke-width="2" stroke-linecap="round"/>`;
-const HANDS_SVG = `
+// Left arm is Josh's, right arm is Arc's. Each of you picks your own color in Settings.
+const handsSvg = () => `
   <svg class="hands-svg" viewBox="0 0 200 90" aria-hidden="true">
-    <g class="hand-l">${ONE_HAND("#ff4545")}</g>
-    <g class="hand-r"><g transform="translate(200 0) scale(-1 1)">${ONE_HAND("#4aa8ff")}</g></g>
+    <g class="hand-l">${ONE_HAND(joshArm())}</g>
+    <g class="hand-r"><g transform="translate(200 0) scale(-1 1)">${ONE_HAND(arcArm())}</g></g>
     <path class="hands-heart" d="M100 30s-9-5.5-11.5-11c-1.8-4 .7-8 4.8-8 2.4 0 4.3 1.3 5.5 3.1C100 12.3 102 11 104.4 11c4.1 0 6.6 4 4.8 8C106.7 24.5 100 30 100 30z" fill="#ff4f74"/>
   </svg>`;
 
@@ -2425,6 +2431,7 @@ function renderHands() {
     sub = partnerHere ? `${other} has the app open. Ask ${other === "Josh" ? "him" : "her"} to press and hold too.` : `${other} isn't in the app right now. Let go and tap "Reach out" instead.`;
   } else if (st.kind === "incoming") {
     cls = "hs-incoming";
+    tabDot("us", true);
     title = `${other} is reaching for your hand`;
     sub = timeAgo(st.r.created_at);
     buttons = `<button type="button" class="hand-btn" data-hand-grab="${st.r.id}">Grab it</button>`;
@@ -2444,7 +2451,7 @@ function renderHands() {
   const stats = weekHolds.count ? `<p class="hand-stats">This week: ${weekHolds.count} time${weekHolds.count === 1 ? "" : "s"}${weekHolds.seconds ? ` · ${fmtSecs(weekHolds.seconds)} live` : ""}</p>` : "";
   const html = `
     <div class="card hands ${cls}">
-      <div class="hands-pad" data-hand-pad role="button" aria-label="Press and hold to hold hands">${HANDS_SVG}${partnerHere ? `<span class="hand-here" title="${other} is here"></span>` : ""}</div>
+      <div class="hands-pad" data-hand-pad role="button" aria-label="Press and hold to hold hands">${handsSvg()}${partnerHere ? `<span class="hand-here" title="${other} is here"></span>` : ""}</div>
       <p class="hand-title">${title}</p>
       <p class="hand-sub">${sub}</p>
       ${buttons}
@@ -2489,6 +2496,7 @@ function leaveHandsRoom() {
 
 function setHolding(on) {
   if (iHold === on) return;
+  if (on && document.body.classList.contains("in-timeout")) { eggToast("No hand holding in timeout"); return; }
   iHold = on;
   handsChannel?.track({ holding: on, name: myName });
   checkLive();
@@ -2708,6 +2716,7 @@ async function loadVoiceNotes() {
   const { data, error } = await supabase.from("voice_notes").select("*").order("created_at", { ascending: false }).limit(30);
   if (error) { el.classList.add("hidden"); return; }        // the voice table isn't made yet
   voiceNotes = data || [];
+  if (voiceNotes.some((v) => v.sender_id !== myId && !v.listened_at)) tabDot("us", true);
   if (!voiceNotes.length) { el.classList.add("hidden"); return; }
   const rows = voiceNotes.slice(0, 3).map(voiceRowHtml).join("");
   el.innerHTML = `
@@ -2794,6 +2803,289 @@ sheet.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) {
 
 // ----- Voice memo on a postcard -----
 let pcRecorder = null, pcVoice = null;
+
+// ================= 4.1: TABS, TIMEOUT, SETTINGS, ARM COLORS, SWIPE-DOWN SHEETS =================
+
+// ---------- TABS ----------
+// Where (the tracker) · Us (send things, hands, water, voice, timeout) · Memories · Settings
+let currentTab = "home";
+function switchTab(tab) {
+  if (isFamily && (tab === "us" || tab === "memories")) tab = "home";
+  currentTab = tab;
+  document.body.dataset.tab = tab;
+  document.querySelectorAll("#tabbar .tab").forEach((b) => {
+    const on = b.dataset.go === tab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-current", on ? "page" : "false");
+  });
+  window.scrollTo(0, 0);
+  if (tab === "home" && map) setTimeout(() => map.invalidateSize(), 60);   // the map was hidden: let it re-measure
+  if (tab === "settings") renderSettings();
+  if (tab === "us") document.querySelector(".tab-us .tab-dot")?.classList.add("hidden");
+  if (tab === "memories") document.querySelector(".tab-memories .tab-dot")?.classList.add("hidden");
+}
+document.body.dataset.tab = "home";
+document.getElementById("tabbar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (b) switchTab(b.dataset.go);
+});
+// A small dot on a tab when something new is there and you're on another tab
+function tabDot(tab, on) {
+  if (currentTab === tab) on = false;
+  document.querySelector(`.tab-${tab} .tab-dot`)?.classList.toggle("hidden", !on);
+}
+// Opening the app from an alert goes to the right tab ("#tab=us")
+function tabFromHash() {
+  const m = location.hash.match(/^#tab=(\w+)/);
+  if (!m) return;
+  switchTab(m[1]);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.tab) switchTab(e.data.tab); });
+
+// ---------- SWIPE DOWN TO CLOSE A SHEET ----------
+// Drag the bar at the top (or the sheet itself, when it's scrolled to the top) down to close it.
+(() => {
+  const panel = sheet.querySelector(".sheet-panel");
+  const body = document.getElementById("sheet-body");
+  let startY = null, dy = 0, fromBody = false, startT = 0;
+  const begin = (y, target) => {
+    fromBody = !target.closest(".sheet-grip");
+    if (fromBody && (body.scrollTop > 0 || target.closest("input, textarea, .vp, .vr-box, .chips"))) { startY = null; return; }
+    startY = y; dy = 0; startT = Date.now();
+    panel.style.transition = "none";
+  };
+  const move = (y, e) => {
+    if (startY == null) return;
+    dy = Math.max(0, y - startY);
+    if (fromBody && dy < 8) return;
+    if (e.cancelable) e.preventDefault();
+    panel.style.transform = `translateY(${dy}px)`;
+  };
+  const end = () => {
+    if (startY == null) return;
+    startY = null;
+    const fast = dy > 40 && dy / Math.max(1, Date.now() - startT) > 0.6;
+    panel.style.transition = "transform 0.22s ease";
+    if (dy > 110 || fast) {
+      panel.style.transform = "translateY(100%)";
+      setTimeout(() => {
+        closeSheet(); voiceRecorder?.stop(); pcRecorder?.stop(); stopPlaying();
+        panel.style.transition = "none"; panel.style.transform = "";
+      }, 220);
+    } else {
+      panel.style.transform = "";
+    }
+  };
+  panel.addEventListener("touchstart", (e) => begin(e.touches[0].clientY, e.target), { passive: true });
+  panel.addEventListener("touchmove", (e) => move(e.touches[0].clientY, e), { passive: false });
+  panel.addEventListener("touchend", end);
+  panel.addEventListener("touchcancel", end);
+  // Mouse (computer): drag the bar
+  const grip = sheet.querySelector(".sheet-grip");
+  grip.addEventListener("mousedown", (e) => {
+    begin(e.clientY, e.target);
+    const mm = (ev) => move(ev.clientY, ev);
+    const mu = () => { end(); window.removeEventListener("mousemove", mm); window.removeEventListener("mouseup", mu); };
+    window.addEventListener("mousemove", mm);
+    window.addEventListener("mouseup", mu);
+  });
+})();
+
+// ---------- TIMEOUT ----------
+// Arc can put Josh in timeout for a set time. While he's in it, only Kiss and Hug work for him.
+let timeoutNow = null;      // the active timeout, or null
+const tLeft = () => timeoutNow ? Math.max(0, new Date(timeoutNow.ends_at).getTime() - Date.now()) : 0;
+const fmtLeft = (ms) => {
+  const s = Math.ceil(ms / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (d) return `${d}d ${h}h ${m}m`;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+};
+const lenText = (min) => min >= 1440 ? `${Math.round(min / 1440 * 10) / 10} day${min >= 2880 ? "s" : ""}` : min >= 60 ? `${Math.round(min / 6) / 10} hour${min >= 120 ? "s" : ""}` : `${min} minute${min === 1 ? "" : "s"}`;
+const TIMEOUT_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 9v4l2.5 2M9 2.5h6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`;
+
+async function loadTimeout() {
+  if (isFamily) return;
+  if (location.hash === "#demo-timeout") {
+    timeoutNow = { id: 1, minutes: 30, reason: "You know what you did.", started_at: new Date().toISOString(), ends_at: new Date(Date.now() + 30 * 60000).toISOString(), beg_count: 0 };
+  } else {
+    const { data, error } = await supabase.from("timeouts").select("*").is("ended_at", null)
+      .gt("ends_at", new Date().toISOString()).order("started_at", { ascending: false }).limit(1);
+    if (error) { document.getElementById("timeout-card").classList.add("hidden"); return; }   // table not made yet
+    timeoutNow = data?.[0] || null;
+  }
+  renderTimeout();
+}
+
+function renderTimeout() {
+  const banner = document.getElementById("timeout-banner");
+  const card = document.getElementById("timeout-card");
+  const josh = isJoshMe();
+  const active = !!timeoutNow && tLeft() > 0;
+  document.body.classList.toggle("in-timeout", josh && active);
+  if (active) {
+    banner.innerHTML = `
+      <div class="card timeout-banner">
+        <span class="to-icon">${TIMEOUT_ICON}</span>
+        <div class="to-main">
+          <strong>${josh ? "You're in timeout" : "Josh is in timeout"}</strong>
+          <span class="to-left" data-to-left>${fmtLeft(tLeft())} left</span>
+          ${timeoutNow.reason ? `<span class="to-reason">“${escapeHtml(timeoutNow.reason)}”</span>` : ""}
+          ${josh ? `<span class="to-note">Only Kiss and Hug work until it's over.</span>` : timeoutNow.beg_count ? `<span class="to-note">He has begged ${timeoutNow.beg_count} time${timeoutNow.beg_count === 1 ? "" : "s"}.</span>` : ""}
+        </div>
+        <div class="to-actions">
+          ${josh
+            ? `<button type="button" class="small" data-to="beg">Beg for early release</button>`
+            : `<button type="button" class="small ghost" data-to="add">+15 min</button><button type="button" class="small" data-to="release">Let him out</button>`}
+        </div>
+      </div>`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden"); banner.innerHTML = "";
+  }
+  // Arc's card on the Us tab: put Josh in timeout (hidden while he's already in one)
+  if (!josh && !active) {
+    card.innerHTML = `
+      <div class="card timeout-card">
+        <span class="to-icon">${TIMEOUT_ICON}</span>
+        <div class="to-main"><strong>Timeout</strong><span class="to-note">Josh misbehaving? Put him in timeout.</span></div>
+        <button type="button" class="small ghost" data-to="open">Put Josh in timeout</button>
+      </div>`;
+    card.classList.remove("hidden");
+  } else {
+    card.classList.add("hidden");
+  }
+}
+function tickTimeout() {
+  if (!timeoutNow) return;
+  const left = tLeft();
+  const el = document.querySelector("[data-to-left]");
+  if (el) el.textContent = `${fmtLeft(left)} left`;
+  if (left <= 0) { timeoutNow = null; renderTimeout(); if (isJoshMe()) eggToast("Timeout's over. Behave."); }
+}
+
+function openTimeoutSheet() {
+  openSheet(`
+    <p class="sheet-kicker">Timeout</p>
+    <h2 class="sheet-title">Put Josh in timeout</h2>
+    <p class="sheet-note" style="margin-top:0">While he's in timeout, he can only send kisses and hugs.</p>
+    <div class="chips" id="to-chips">
+      ${[[5, "5 min"], [15, "15 min"], [30, "30 min"], [60, "1 hour"], [180, "3 hours"], [1440, "1 day"]].map(([m, l]) => `<button type="button" class="chip${m === 30 ? " on" : ""}" data-to-min="${m}">${l}</button>`).join("")}
+    </div>
+    <form class="pc-form" id="to-form">
+      <label class="field"><span>Or how many minutes</span><input id="to-minutes" type="number" inputmode="numeric" min="1" max="10080" value="30" required></label>
+      <label class="field"><span>Why? (optional, he'll see it)</span><input id="to-reason" type="text" maxlength="80" placeholder="You know what you did."></label>
+      <button type="submit">Start timeout</button>
+      <p class="error" id="to-error"></p>
+    </form>`);
+}
+document.addEventListener("click", async (e) => {
+  const chip = e.target.closest("[data-to-min]");
+  if (chip) {
+    document.querySelectorAll("#to-chips .chip").forEach((c) => c.classList.toggle("on", c === chip));
+    document.getElementById("to-minutes").value = chip.dataset.toMin;
+    return;
+  }
+  const b = e.target.closest("[data-to]");
+  if (!b) return;
+  const what = b.dataset.to;
+  if (what === "open") return openTimeoutSheet();
+  if (location.hash.startsWith("#demo")) { eggToast("Preview: nothing sent"); return; }
+  b.disabled = true;
+  try {
+    if (what === "beg") { await callFn("send-kiss", { beg: true }); eggToast("Begging sent. Good luck."); }
+    if (what === "release") { await callFn("send-kiss", { release: true }); eggToast("He's free"); }
+    if (what === "add") { await callFn("send-kiss", { timeoutAdd: 15 }); eggToast("+15 minutes"); }
+    await loadTimeout();
+  } catch (err) {
+    eggToast(err.message);
+  } finally { b.disabled = false; }
+});
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "to-form") return;
+  e.preventDefault();
+  const minutes = Math.round(Number(document.getElementById("to-minutes").value));
+  const reason = document.getElementById("to-reason").value.trim();
+  const err = document.getElementById("to-error");
+  if (!(minutes >= 1 && minutes <= 10080)) { err.textContent = "Pick 1 minute to 7 days."; return; }
+  if (location.hash.startsWith("#demo")) { closeSheet(); eggToast(`Preview: ${lenText(minutes)} timeout`); return; }
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    await callFn("send-kiss", { timeout: { minutes, reason } });
+    closeSheet();
+    eggToast(`Josh is in timeout for ${lenText(minutes)}`);
+    await loadTimeout();
+  } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+});
+
+// ---------- ARM COLORS (hand holding) ----------
+const ARM_COLORS = ["#ff4545", "#ff6f91", "#ff9f43", "#ffd84a", "#3ddc84", "#2ec4b6", "#4aa8ff", "#5b6cff", "#a66bff", "#e8e8ee", "#2b2b30"];
+const armColor = (p, fallback) => p?.arm_color || fallback;
+const joshArm = () => armColor(joshProfile(), "#ff4545");
+const arcArm = () => armColor(arcProfile(), "#4aa8ff");
+
+// ---------- SETTINGS ----------
+const settingRow = (label, value, action, extra = "") => `
+  <div class="set-row">
+    <div class="set-main"><span class="set-label">${label}</span>${value ? `<span class="set-value">${value}</span>` : ""}</div>
+    ${action || ""}
+  </div>${extra}`;
+
+async function renderSettings() {
+  const el = document.getElementById("settings-body");
+  if (!el) return;
+  const me = profiles.find((p) => p.id === myId);
+  const mine = isJoshMe() ? joshArm() : arcArm();
+  let alertsOn = false;
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    alertsOn = !!(await reg?.pushManager?.getSubscription()) && Notification.permission === "granted";
+  } catch { /* not supported */ }
+  const rows = [];
+  rows.push(settingRow("Profile photo", "Shows next to your name, on both phones",
+    `<button type="button" class="set-avatar avatar" data-set="photo" aria-label="Change your photo">${escapeHtml((myName || "?").slice(0, 1))}</button>`));
+  rows.push(settingRow("Alerts", alertsOn ? "On for this phone" : "Off for this phone",
+    alertsOn ? `<span class="set-on">On</span>` : `<button type="button" class="small" data-set="alerts">Turn on</button>`));
+  if (!isFamily) {
+    rows.push(settingRow("Water bottle", myBottle ? `${ozText(myBottle)} oz per tap` : "Not set yet",
+      `<button type="button" class="small ghost" data-water-bottle>Change</button>`));
+    rows.push(settingRow("Your arm color", "For holding hands",
+      "", `
+      <div class="set-arms">
+        <div class="set-hands">${handsSvg()}</div>
+        <div class="swatches">${ARM_COLORS.map((c) => `<button type="button" class="swatch${c === mine ? " on" : ""}" style="--c:${c}" data-arm="${c}" aria-label="Arm color ${c}"></button>`).join("")}</div>
+      </div>`));
+    rows.push(settingRow("Easter eggs", eggsFound.size ? `${eggsFound.size} of ${eggTotal()} found` : "None found yet", `<button type="button" class="small ghost" data-set="eggs">Open</button>`));
+    if (isJoshMe()) rows.push(settingRow("Silly photo", joshProfile()?.silly_path ? "Picked" : "Not picked yet", `<button type="button" class="small ghost" data-set="silly">${joshProfile()?.silly_path ? "Change" : "Pick"}</button>`));
+    rows.push(settingRow("What's new", `JoshTracker ${APP_VERSION}`, `<button type="button" class="small ghost" data-set="whatsnew">Show</button>`));
+  }
+  el.innerHTML = `<div class="card set-list">${rows.join("")}</div>`;
+  paintAvatar(el.querySelector(".set-avatar"), me, myName);
+  document.getElementById("app-version").textContent = `JoshTracker ${APP_VERSION}`;
+}
+document.getElementById("settings-body").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-set], [data-arm]");
+  if (!b) return;
+  if (b.dataset.arm) {
+    const c = b.dataset.arm;
+    const me = profiles.find((p) => p.id === myId);
+    if (me) me.arm_color = c;
+    renderSettings();
+    lastHandsHtml = ""; renderHands();
+    if (!location.hash.startsWith("#demo")) {
+      const { error } = await supabase.from("profiles").update({ arm_color: c }).eq("id", myId);
+      if (error) eggToast("Couldn't save the color. " + error.message);
+    }
+    return;
+  }
+  const what = b.dataset.set;
+  if (what === "photo") photoInput.click();
+  if (what === "alerts") { alertsButton.click(); setTimeout(renderSettings, 3000); }
+  if (what === "eggs") openEggList();
+  if (what === "silly") sillyInput.click();
+  if (what === "whatsnew") showIntro("whatsnew");
+});
 
 // ---------- LANDING CELEBRATION ----------
 // Once per phone, when Josh's flight home has landed in the last 12 hours.
@@ -3096,6 +3388,7 @@ function startRealtime() {
       .on("postgres_changes", { event: "*", schema: "public", table: "water_logs" }, debounce(loadWater))
       .on("postgres_changes", { event: "*", schema: "public", table: "hand_holds" }, debounce(loadHands))
       .on("postgres_changes", { event: "*", schema: "public", table: "voice_notes" }, debounce(loadVoiceNotes))
+      .on("postgres_changes", { event: "*", schema: "public", table: "timeouts" }, debounce(loadTimeout))
       .subscribe();
   }
 }
@@ -3349,6 +3642,7 @@ pingButtons.forEach((button) => {
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     const type = button.dataset.type;
+    if (type === "punch" && document.body.classList.contains("in-timeout")) { eggToast("No punching in timeout"); return; }
     // What the big countdown showed at the moment of the tap (for the Bullseye egg)
     const clockBox = document.getElementById("clock");
     const clockAtTap = clockBox.classList.contains("hidden") ? "" : document.getElementById("clock-time").textContent.trim();
@@ -4275,7 +4569,7 @@ async function maybeShowWelcome() {
 // ---------- WHAT'S NEW (Arc) / WELCOME (Mom) ----------
 // Shows once per phone. Change APP_VERSION to show a new "What's new" after a future update.
 
-const APP_VERSION = "4.0";
+const APP_VERSION = "4.1";
 const INTRO_ICON = {
   heart: `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 20C7 16 4 13 4 9.5 4 7 6 5 8.3 5c1.6 0 3 1 3.7 2.4"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="0.1 3.2" d="M12 7.4C12.7 6 14.1 5 15.7 5 18 5 20 7 20 9.5c0 3.5-3 6.5-8 10.5"/></svg>`,
   bed: ICON.bed, cal: ICON.calendar, clock: ICON.clock, pin: ICON.pin, home: ICON.home,
@@ -4319,10 +4613,10 @@ function showIntro(kind) {
       <p class="kicker">JoshTracker ${APP_VERSION}</p>
       <h2>What's new</h2>
       <ul class="tour">
-        ${introItem(INTRO_ICON.plane, "Your flights too", "Add your own flights with + Add a flight. Josh gets the alerts, and a switch at the top shows whose trip you're looking at.")}
-        ${introItem(INTRO_ICON.heart, "Hold hands", "Reach out any time, or both press and hold the hands at the same time.")}
-        ${introItem(INTRO_ICON.trophy, "Water competition", "Tap your bottle every time you finish it. The winner is announced Sunday night.")}
-        ${introItem(INTRO_ICON.mail, "Voice notes", "Send Josh your voice, on its own or on a postcard. Up to 60 seconds.")}
+        ${introItem(INTRO_ICON.pin, "A cleaner app", "Four tabs at the bottom: Where, Us, Memories, and Settings.")}
+        ${introItem(INTRO_ICON.clock, "Timeout", "Josh misbehaving? Put him in timeout from the Us tab. He can only send kisses and hugs until it's over.")}
+        ${introItem(INTRO_ICON.heart, "Your arm color", "Pick the color of your arm for holding hands, in Settings.")}
+        ${introItem(INTRO_ICON.list, "Settings", "Your photo, water bottle, alerts, and easter eggs, all in one place. Swipe down on any pop-up to close it.")}
       </ul>`;
   introEl.innerHTML = `
     <div class="welcome-inner">
@@ -4375,6 +4669,7 @@ async function showCorrectView() {
       loadWater();
       loadHands();
       loadVoiceNotes();
+      loadTimeout();
       checkMilestones();
       loadCoupons();
       loadEggs();
@@ -4392,6 +4687,8 @@ async function showCorrectView() {
       if (location.hash === "#demo-streak") showStreak();
       if (location.hash === "#demo-photo") showSillyPhoto();
     }
+    switchTab(currentTab);
+    tabFromHash();
     startTimers();
     startRealtime();
     previewMilestone();
@@ -4437,7 +4734,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.body.classList.contains("sheet-open")) return;   // e.g. back from the photo picker: don't redraw behind the sheet
   maybeNightOwl();
   loadFlights();
-  if (!isFamily) { loadScores(); loadRecent(); loadPostcards(); loadVisit(); checkMilestones(); loadWater(); loadHands(); loadVoiceNotes(); }
+  if (!isFamily) { loadScores(); loadRecent(); loadPostcards(); loadVisit(); checkMilestones(); loadWater(); loadHands(); loadVoiceNotes(); loadTimeout(); }
 });
 // The hands room: only while the app is on screen
 document.addEventListener("visibilitychange", () => {

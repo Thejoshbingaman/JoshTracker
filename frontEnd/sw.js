@@ -5,7 +5,7 @@
 // The app's own files are saved on the phone. Each open asks the network first
 // (so updates arrive), but if the network is slow or gone, the saved copy shows within 2 seconds.
 
-const APP_CACHE = "joshtracker-app-v2";
+const APP_CACHE = "joshtracker-app-v3";
 const SCOPE = self.registration.scope;
 const APP_FILES = [
   "./", "index.html", "style.css", "app.js", "config.js", "manifest.json",
@@ -73,7 +73,7 @@ self.addEventListener("push", (event) => {
       renotify: Boolean(data.tag),    // a replaced alert still buzzes
       vibrate: [80, 60, 80],
       timestamp: Date.now(),
-      data: { url: data.url || "./" },
+      data: { url: data.url || `./#tab=${tabFor(data.tag)}`, tab: tabFor(data.tag) },
     });
     // Kiss/hug/punch: show how many are waiting as a number on the app icon
     if ((data.tag || "").startsWith("ping-") && self.navigator.setAppBadge) {
@@ -86,6 +86,13 @@ self.addEventListener("push", (event) => {
   })());
 });
 
+// Which tab an alert opens: kisses, hands, water, voice, timeout -> "Us"; postcards -> "Memories"; flights -> "Where"
+function tabFor(tag = "") {
+  if (/^(ping-|hand-|water-|voice-|timeout|egg-|ko-|storm-|milestone-|coupon-)/.test(tag)) return "us";
+  if (/^(postcard-|pc-)/.test(tag)) return "memories";
+  return "home";
+}
+
 // Tapping the alert opens (or focuses) the app
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -93,7 +100,10 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       for (const w of windows) {
-        if (w.url.startsWith(self.registration.scope) && "focus" in w) return w.focus();
+        if (w.url.startsWith(self.registration.scope) && "focus" in w) {
+          w.postMessage({ tab: event.notification.data?.tab || "home" });   // the open app switches tab
+          return w.focus();
+        }
       }
       return self.clients.openWindow(target);
     })

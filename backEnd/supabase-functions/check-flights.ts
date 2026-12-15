@@ -17,6 +17,7 @@ const PUSH_OPTIONS = { urgency: "high" as const, TTL: 12 * 3600 };
 
 const HOME_AIRPORTS = ["BWI", "MDT", "PHL"];
 const CITY: Record<string, string> = {
+  YYZ: "Toronto", YTZ: "Toronto", YUL: "Montreal", YVR: "Vancouver", YYC: "Calgary", YOW: "Ottawa", YEG: "Edmonton", YHZ: "Halifax", YWG: "Winnipeg", YQB: "Quebec City",
   BWI: "Baltimore", MDT: "Harrisburg", PHL: "Philadelphia", LAX: "Los Angeles",
   STL: "St. Louis", MDW: "Chicago", DEN: "Denver", DAL: "Dallas", HOU: "Houston",
   PHX: "Phoenix", LAS: "Las Vegas", MCO: "Orlando", TPA: "Tampa", BNA: "Nashville",
@@ -314,6 +315,17 @@ Deno.serve(async (req) => {
     for (const f of after || []) {
       results.push(...(await alertsFor(f)));
     }
+
+    // Timeout over: tell Josh and Arc once (Arc puts Josh in timeout in the app)
+    try {
+      const { data: done } = await supabase.from("timeouts").select("id").is("ended_at", null)
+        .lte("ends_at", new Date().toISOString()).eq("end_notified", false);
+      for (const t of done || []) {
+        await supabase.from("timeouts").update({ end_notified: true }).eq("id", t.id);
+        await sendToAll({ title: "Timeout's over", body: "Josh is out of timeout. Behave.", tag: "timeout" });
+        results.push(`timeout ${t.id}: over, alert sent`);
+      }
+    } catch { /* no timeouts table yet */ }
 
     // Heartbeat for the watchdog: this run finished
     await supabase.from("heartbeats").upsert({ name: "check-flights", last_ok: new Date().toISOString(), detail: `${due.length} checked` });

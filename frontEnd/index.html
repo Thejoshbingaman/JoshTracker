@@ -44,8 +44,11 @@
         <span class="live"><span class="live-dot"></span>Live</span>
       </header>
 
+      <!-- Timeout: shown on every tab while Josh is in timeout -->
+      <div id="timeout-banner" class="hidden"></div>
+
       <!-- "Turn on alerts" card (hides itself once alerts are on) -->
-      <div id="alerts-card" class="card alerts hidden">
+      <div id="alerts-card" class="card alerts hidden" data-tab="home">
         <div>
           <span class="label">Alerts</span>
           <p id="alerts-text">Get a ping when Josh boards, lands, or is delayed, and when he sends you something.</p>
@@ -57,28 +60,28 @@
       <div id="pingback" class="hidden"></div>
 
       <!-- Josh / Arc: whose trip the top of the page shows (only when Arc has a trip) -->
-      <div id="who-switch" class="who-switch hidden"></div>
+      <div id="who-switch" class="who-switch hidden" data-tab="home"></div>
 
       <!-- Where Josh is right now -->
-      <div class="headline">
+      <div class="headline" data-tab="home">
         <p id="headline-kicker" class="kicker"></p>
         <h1 id="headline-title"></h1>
         <p id="headline-sub" class="headline-sub"></p>
       </div>
 
       <!-- Big ticking clock -->
-      <div id="clock" class="clock hidden">
+      <div id="clock" class="clock hidden" data-tab="home">
         <div id="clock-time" class="clock-time"></div>
         <div id="clock-caption" class="clock-caption"></div>
       </div>
 
       <!-- Miles apart -->
-      <p id="distance" class="distance hidden"></p>
+      <p id="distance" class="distance hidden" data-tab="home"></p>
       <!-- Josh's own clock, when he is in another time zone -->
-      <p id="josh-clock" class="distance hidden"></p>
+      <p id="josh-clock" class="distance hidden" data-tab="home"></p>
 
       <!-- Flight card: map on top, details below -->
-      <div id="flight-card" class="flight-card hidden">
+      <div id="flight-card" class="flight-card hidden" data-tab="home">
         <div id="map-card" class="map-wrap">
           <div id="map"></div>
           <span id="delay-chip" class="delay-chip hidden"></span>
@@ -87,13 +90,16 @@
       </div>
 
       <!-- "Home in ..." countdown -->
-      <div id="home-card"></div>
+      <div id="home-card" data-tab="home"></div>
 
       <!-- Next time together -->
-      <div id="visit-card"></div>
+      <div id="visit-card" data-tab="home"></div>
 
       <!-- Kiss / Hug / Punch -->
-      <div class="pings-wrap">
+      <!-- Timeout (Arc puts Josh in timeout) -->
+      <div id="timeout-card" class="hidden" data-tab="us"></div>
+
+      <div class="pings-wrap" data-tab="us">
         <p id="ping-title" class="section-title">Send something</p>
         <div class="pings">
           <button type="button" class="ping ping-kiss" data-type="kiss"><span class="ping-orb"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff6f91" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.5 3 5 6.4 5c2 0 3.6 1.1 4.6 2.6C12 6.1 13.6 5 15.6 5 19 5 21.1 8.5 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg></span><span class="ping-label">Kiss</span></button>
@@ -105,34 +111,49 @@
       </div>
 
       <!-- Hold hands -->
-      <div id="hand-card" class="hidden"></div>
+      <div id="hand-card" class="hidden" data-tab="us"></div>
 
       <!-- Water competition -->
-      <div id="water-card" class="hidden"></div>
+      <div id="water-card" class="hidden" data-tab="us"></div>
 
       <!-- This week's scoreboard -->
-      <div id="recap-card" class="hidden"></div>
-      <div id="score-card" class="hidden"></div>
-      <div id="recent-card" class="hidden"></div>
+      <div id="recap-card" class="hidden" data-tab="memories"></div>
+      <div id="score-card" class="hidden" data-tab="memories"></div>
+      <div id="recent-card" class="hidden" data-tab="memories"></div>
 
       <!-- Voice notes -->
-      <div id="voice-card" class="hidden"></div>
+      <div id="voice-card" class="hidden" data-tab="us"></div>
 
       <!-- Postcards -->
-      <div id="postcard-card" class="hidden"></div>
+      <div id="postcard-card" class="hidden" data-tab="memories"></div>
 
       <!-- Next 7 days timeline -->
-      <h2 id="timeline-title" class="section-title hidden">This week</h2>
-      <div id="timeline" class="card timeline hidden"></div>
-      <div id="flight-tools" class="flight-tools hidden"></div>
+      <h2 id="timeline-title" class="section-title hidden" data-tab="home">This week</h2>
+      <div id="timeline" class="card timeline hidden" data-tab="home"></div>
+      <div id="flight-tools" class="flight-tools hidden" data-tab="home"></div>
 
       <!-- Milestone coupons (only once one is unlocked) -->
-      <div id="coupon-card"></div>
+      <div id="coupon-card" data-tab="memories"></div>
 
-      <p class="footnote">All times are Eastern</p>
-      <p id="egg-counter" class="footnote egg-count hidden"></p>
-      <p class="legal"><button type="button" id="open-welcome" class="link-button">♥ Read Josh's note again</button></p>
-      <p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <button type="button" id="logout" class="link-button">Sign out</button></p>
+      <p class="footnote" data-tab="home">All times are Eastern</p>
+      <p id="egg-counter" class="footnote egg-count hidden" data-tab="memories"></p>
+
+      <!-- SETTINGS -->
+      <section id="settings" data-tab="settings">
+        <h2 class="section-title">Settings</h2>
+        <div id="settings-body"></div>
+        <p class="legal"><button type="button" id="open-welcome" class="link-button">♥ Read Josh's note again</button></p>
+        <p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <button type="button" id="logout" class="link-button">Sign out</button></p>
+        <p id="app-version" class="legal"></p>
+      </section>
+
+      <!-- Tabs -->
+      <nav id="tabbar" class="tabbar" aria-label="Sections">
+        <button type="button" class="tab tab-home on" data-go="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4" fill="currentColor"/></svg><span>Where</span></button>
+        <button type="button" class="tab tab-us" data-go="us"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 20s-7.5-4.6-9.6-9.2C.9 7.5 3 4 6.4 4c2 0 3.6 1.1 4.6 2.6C12 5.1 13.6 4 15.6 4 19 4 21.1 7.5 19.6 10.8 17.5 15.4 12 20 12 20z"/></svg><span>Us</span><i class="tab-dot hidden"></i></button>
+        <button type="button" class="tab tab-memories" data-go="memories"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M4 16l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9.5" r="1.5" fill="currentColor"/></svg><span>Memories</span><i class="tab-dot hidden"></i></button>
+        <button type="button" class="tab tab-settings" data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/></svg><span>Settings</span></button>
+      </nav>
     </section>
 
   </main>

@@ -87,6 +87,64 @@ function parseFlightEvent(event: any) {
   return { flightNumber, originCode, date, summary };
 }
 
+
+// ---------- Backup lookup: FlightAware ----------
+// The main flight data (AeroDataBox) sometimes lists only the first leg of a flight number
+// (example: WN1638 Midway → Detroit, but not Detroit → Baltimore). FlightAware has every leg,
+// but only from 2 days before the flight. Costs 1 FlightAware call (+ free airport lookups).
+function localString(utcIso: string, tz: string) {
+  const d = new Date(utcIso);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  const asLocal = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  const off = Math.round((asLocal - Math.floor(d.getTime() / 60000) * 60000) / 60000);   // minutes
+  const sign = off < 0 ? "-" : "+";
+  const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, "0"), mm = String(Math.abs(off) % 60).padStart(2, "0");
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${sign}${hh}:${mm}`;
+}
+async function airportSpot(iata: string) {
+  try {
+    const res = await fetch(`https://aerodatabox.p.rapidapi.com/airports/iata/${iata}`, {
+      headers: { "X-RapidAPI-Key": Deno.env.get("AERODATABOX_API_KEY")!, "X-RapidAPI-Host": "aerodatabox.p.rapidapi.com" },
+    });
+    const a = res.ok ? await res.json() : null;
+    return { lat: a?.location?.lat ?? null, lon: a?.location?.lon ?? null };
+  } catch { return { lat: null, lon: null }; }
+}
+// Returns a flights row (without id) or null
+async function lookupFlightAware(flightNumber: string, date: string, origin: string) {
+  const key = Deno.env.get("FLIGHTAWARE_API_KEY");
+  if (!key) return null;
+  const start = new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 19) + "Z";
+  const end = new Date(Date.parse(`${date}T00:00:00Z`) + 2 * 86400000).toISOString().slice(0, 19) + "Z";
+  await supabase.from("api_calls").insert({ api: "flightaware" }).then(() => {}, () => {});
+  const res = await fetch(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(flightNumber)}?ident_type=designator&start=${start}&end=${end}`,
+    { headers: { "x-apikey": key } });
+  if (!res.ok) return null;
+  const list = (await res.json())?.flights || [];
+  const fl = list.find((x: any) => x.origin?.code_iata === origin && x.scheduled_out &&
+    localString(x.scheduled_out, x.origin.timezone || "America/New_York").slice(0, 10) === date);
+  if (!fl) return null;
+  const dest = fl.destination?.code_iata;
+  const [o, d] = await Promise.all([airportSpot(origin), airportSpot(dest)]);
+  const arr = fl.scheduled_in || fl.scheduled_on;
+  return {
+    flightNumber,
+    date,
+    origin,
+    destination: dest,
+    originLat: o.lat, originLon: o.lon, destinationLat: d.lat, destinationLon: d.lon,
+    departureUtc: fl.scheduled_out,
+    departureLocal: localString(fl.scheduled_out, fl.origin.timezone || "America/New_York"),
+    arrivalUtc: arr,
+    arrivalLocal: localString(arr, fl.destination?.timezone || "America/New_York"),
+    status: "Expected",
+    aircraft: fl.aircraft_type || null,
+    airline: fl.operator || null,
+  };
+}
+
 // STEP 4: Look up the flight on AeroDataBox and save it
 async function lookupAndSave(flight: any) {
   const res = await fetch(
@@ -108,7 +166,20 @@ async function lookupAndSave(flight: any) {
 
   const seg = segments.find((s: any) => s.departure.airport.iata === flight.originCode);
   if (!seg) {
-    return `${flight.flightNumber}: no segment departs from ${flight.originCode}`;
+    // Backup: FlightAware (has every leg, from 2 days before the flight)
+    const faRow = await lookupFlightAware(flight.flightNumber, flight.date, flight.originCode);
+    if (faRow) {
+      const { error } = await supabase.from("flights").upsert({ ...faRow, traveler: "josh" }, { onConflict: "flightNumber,date,traveler" });
+      if (error) return `${flight.flightNumber}: database error: ${error.message}`;
+      return `${flight.flightNumber}: saved (${faRow.origin} to ${faRow.destination}, from FlightAware)`;
+    }
+    const from = segments.map((s: any) => `${s.departure.airport.iata}→${s.arrival.airport.iata}`).join(", ") || "nothing found";
+    const daysAway = (Date.parse(`${flight.date}T12:00:00Z`) - Date.now()) / 86400000;
+    if (daysAway > 1.5) {
+      // Not an error yet: FlightAware only sees flights 2 days ahead. The next daily sync tries again.
+      return `${flight.flightNumber} on ${flight.date}: waiting (main data shows only ${from}; FlightAware can see it 2 days before)`;
+    }
+    return `${flight.flightNumber} on ${flight.date}: no leg leaves ${flight.originCode} (the flight data shows: ${from})`;
   }
 
   const { error } = await supabase.from("flights").upsert(
@@ -165,6 +236,10 @@ const STATE_TZ: Record<string, string> = {
   NM: "America/Denver", UT: "America/Denver", WY: "America/Denver",
   CA: "America/Los_Angeles", NV: "America/Los_Angeles", OR: "America/Los_Angeles", WA: "America/Los_Angeles",
   AK: "America/Anchorage", HI: "Pacific/Honolulu",
+  // Canada (provinces and territories)
+  ON: "America/Toronto", QC: "America/Toronto", NS: "America/Halifax", NB: "America/Moncton", PE: "America/Halifax",
+  NL: "America/St_Johns", MB: "America/Winnipeg", SK: "America/Regina", AB: "America/Edmonton",
+  BC: "America/Vancouver", YT: "America/Whitehorse", NT: "America/Yellowknife", NU: "America/Iqaluit",
 };
 
 // "2026-10-06" + 15 (3 PM) in a time zone → UTC ISO string
@@ -184,12 +259,15 @@ function dayBefore(day: string) {
 
 function parseStayEvent(event: any) {
   const hotel = (event.summary || "").replace(/^Stay at\s+/i, "").trim();
-  const location = (event.location || "").replace(/\n/g, ", ");
+  const location = (event.location || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\n/g, ", ").trim();   // Gmail adds invisible characters
   const parts = location.split(",").map((p: string) => p.trim()).filter(Boolean);
-  // Find the "PA 19601" part; the city is the part just before it
-  const i = parts.findIndex((p: string) => /^[A-Z]{2}\s+\d{5}/.test(p));
-  const city = i > 0 ? parts[i - 1] : null;
-  const state = i > 0 ? parts[i].slice(0, 2) : null;
+  // Find the "PA 19601" part (US) or the "ON M5V 2T6" part (Canada); the city is the part just before it
+  let i = parts.findIndex((p: string) => /^[A-Z]{2}\s+\d{5}/.test(p) || /^[A-Z]{2}\s+[A-Z]\d[A-Z]\s?\d[A-Z]\d/i.test(p));
+  // Anything else ("..., Toronto, ON, Canada" or another country): the province/state on its own, or the 2nd-to-last part
+  if (i < 0) i = parts.findIndex((p: string, k: number) => k > 0 && /^[A-Z]{2}$/.test(p) && STATE_TZ[p]);
+  const fallbackCity = i < 0 && parts.length >= 3 ? parts[parts.length - 2] : null;
+  const city = i > 0 ? parts[i - 1] : fallbackCity;
+  const state = i > 0 ? parts[i].slice(0, 2).toUpperCase() : null;
   const address = i > 0 ? parts.slice(Math.max(0, i - 2), i + 1).join(", ") : location;
   const tz = (state && STATE_TZ[state]) || "America/New_York";
 
@@ -205,7 +283,7 @@ async function geocode(query: string) {
   try {
     const res = await fetch(
       "https://nominatim.openstreetmap.org/search?" +
-        new URLSearchParams({ q: query, format: "json", limit: "1", countrycodes: "us" }),
+        new URLSearchParams({ q: query, format: "json", limit: "1", countrycodes: "us,ca" }),
       { headers: { "User-Agent": "JoshTracker/1.0 (personal flight tracker)" } }
     );
     const data = await res.json();
@@ -234,7 +312,7 @@ async function syncStays(events: any[]) {
       where = { lat: old.lat, lon: old.lon };
     } else {
       where = await geocode(s.address);                                    // the street address
-      if (where.lat == null) where = await geocode(`${s.city}, ${s.state}`); // or just the city
+      if (where.lat == null) where = await geocode(s.state ? `${s.city}, ${s.state}` : s.city); // or just the city
     }
 
     const { error } = await supabase.from("stays").upsert(
@@ -335,7 +413,7 @@ Deno.serve(async (req) => {
     await supabase.from("flights").delete().lt("arrivalUtc", cutoff);
 
     // Anything that did not save, or a calendar event we could not read = a problem
-    const problems = results.filter((r) => !r.includes(": saved"));
+    const problems = results.filter((r) => !r.includes(": saved") && !r.includes(": waiting"));
     for (const u of unreadable) problems.push(`could not read calendar event "${u.summary}"`);
     if (problems.length > 0) {
       await alertJosh("Daily sync: " + problems.join("; "));

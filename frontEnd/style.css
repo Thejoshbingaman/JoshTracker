@@ -1253,3 +1253,69 @@ textarea:focus { outline: 2px solid var(--red); outline-offset: 0; border-color:
 @media (prefers-reduced-motion: reduce) {
   .hands.hs-reaching .hand-l, .hands.hs-incoming .hand-r, .hands.hs-live .hands-heart, .w-drop, .vr-dot { animation: none !important; }
 }
+
+/* ================= JoshTracker 4.1 ================= */
+
+/* ---------- Tabs ---------- */
+body[data-tab="home"] [data-tab]:not([data-tab="home"]),
+body[data-tab="us"] [data-tab]:not([data-tab="us"]),
+body[data-tab="memories"] [data-tab]:not([data-tab="memories"]),
+body[data-tab="settings"] [data-tab]:not([data-tab="settings"]) { display: none !important; }
+#dashboard-view { padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  padding: 6px max(8px, env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-bottom, 0px));
+  background: rgba(14, 14, 17, 0.86); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border-top: 1px solid rgba(255,255,255,0.08); }
+.family .tabbar { grid-template-columns: repeat(2, 1fr); }
+.family .tab-us, .family .tab-memories { display: none; }
+.tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 4px;
+  background: none; border: 0; box-shadow: none; border-radius: 12px; color: var(--faint); font-size: 11px; font-weight: 600; }
+.tab svg { width: 24px; height: 24px; }
+.tab.on { color: var(--red-soft); }
+.tab:active { background: rgba(255,255,255,0.05); }
+.tab-dot { position: absolute; top: 5px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px #0e0e11; }
+#settings { padding-top: 4px; }
+
+/* ---------- Sheets: the bar on top drags the sheet down ---------- */
+.sheet-grip { position: relative; cursor: grab; touch-action: none; }
+.sheet-grip::before { content: ""; position: absolute; inset: -14px -60px; }   /* a bigger area to grab */
+.sheet-panel { will-change: transform; }
+
+/* ---------- Timeout ---------- */
+#timeout-banner { margin: 0 0 16px; }
+.timeout-banner, .timeout-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; flex-wrap: wrap; }
+.timeout-banner { border-color: rgba(255, 181, 71, 0.45); background: linear-gradient(180deg, rgba(255, 181, 71, 0.14), rgba(255, 181, 71, 0.04)); }
+.to-icon { width: 38px; height: 38px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 181, 71, 0.16); color: #ffc46b; }
+.to-icon svg { width: 22px; height: 22px; }
+.to-main { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 2px; }
+.to-main strong { font-size: 15px; }
+.to-left { font-family: var(--font-mono); font-size: 20px; color: #ffc46b; }
+.to-reason { font-size: 13px; color: var(--text); font-style: italic; }
+.to-note { font-size: 12px; color: var(--muted); }
+.to-actions { display: flex; gap: 8px; width: 100%; }
+.to-actions button { flex: 1; }
+#timeout-card { margin-bottom: 20px; }
+/* Locked while Josh is in timeout (only Kiss and Hug work) */
+.in-timeout .ping-punch, .in-timeout .voice-new-btn, .in-timeout #hand-card .hands-pad, .in-timeout [data-hand-reach],
+.in-timeout [data-hand-grab], .in-timeout .pc-new, .in-timeout .pc-like, .in-timeout .pc-cmt, .in-timeout #pc-cform {
+  opacity: 0.35; pointer-events: none; filter: grayscale(0.8); }
+.in-timeout .ping-punch .ping-label::after { content: " · locked"; }
+
+/* ---------- Settings ---------- */
+.set-list { padding: 4px 18px; }
+.set-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; }
+.set-row + .set-row, .set-arms + .set-row { border-top: 1px solid rgba(255,255,255,0.06); }
+.set-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.set-label { font-size: 15px; font-weight: 500; }
+.set-value { font-size: 13px; color: var(--muted); }
+.set-on { font-size: 13px; font-weight: 600; color: #3ddc84; }
+.set-avatar { width: 52px; height: 52px; padding: 0; font-size: 20px; box-shadow: none; cursor: pointer; }
+.set-arms { padding: 0 0 16px; }
+.set-hands { max-width: 240px; margin: 0 auto 10px; }
+.set-hands .hand-l { transform: translateX(12px); }
+.set-hands .hand-r { transform: translateX(-12px); }
+.set-hands .hands-heart { opacity: 1; transform: scale(1); }
+.swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.swatch { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid rgba(255,255,255,0.15); box-shadow: none; }
+.swatch.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,0.18); }
