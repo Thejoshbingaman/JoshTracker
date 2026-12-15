@@ -86,10 +86,10 @@ self.addEventListener("push", (event) => {
   })());
 });
 
-// Which tab an alert opens: kisses, hands, water, voice, timeout -> "Us"; postcards -> "Memories"; flights -> "Where"
+// Which tab an alert opens: kisses, hands, water, voice, timeout -> "Us"; postcards and flights -> "Where"
 function tabFor(tag = "") {
   if (/^(ping-|hand-|water-|voice-|timeout|egg-|ko-|storm-|milestone-|coupon-)/.test(tag)) return "us";
-  if (/^(postcard-|pc-)/.test(tag)) return "memories";
+  if (/^(postcard-|pc-)/.test(tag)) return "home";        // postcards live on the Where tab
   return "home";
 }
 
