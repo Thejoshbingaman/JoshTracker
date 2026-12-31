@@ -1337,3 +1337,5 @@ body[data-tab="settings"] [data-tab]:not([data-tab="settings"]) { display: none 
 .prof-stat strong { font-family: var(--font-mono); font-size: 20px; }
 .prof-stat span { font-size: 12px; color: var(--muted); }
 .prof-frame { width: min(86vw, 360px); height: min(86vw, 360px); }
+.sheet-actions.one + .sheet-actions { margin-top: 8px; }
+.fl-swap { width: 100%; }

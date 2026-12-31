@@ -155,6 +155,22 @@ Deno.serve(async (req) => {
       return reply({ ok: true });
     }
 
+    // Whose flight it is: {"setTraveler": 12, "traveler": "arc"}. The calendar sync remembers the choice.
+    if (body.setTraveler) {
+      const traveler = body.traveler === "arc" ? "arc" : "josh";
+      const { data: row } = await admin.from("flights").select("id, flightNumber, date").eq("id", body.setTraveler).maybeSingle();
+      if (!row) return reply({ ok: false, error: "That flight isn't there anymore" }, 400);
+      const { error } = await admin.from("flights").update({ traveler, traveler_locked: true }).eq("id", row.id);
+      if (error && error.code === "23505") {
+        // The same flight is already saved for that person: keep that one, remove this copy
+        await admin.from("flights").update({ traveler_locked: true }).eq("flightNumber", row.flightNumber).eq("date", row.date).eq("traveler", traveler);
+        await admin.from("flights").delete().eq("id", row.id);
+      } else if (error) {
+        return reply({ ok: false, error: error.message }, 400);
+      }
+      return reply({ ok: true });
+    }
+
     if ((body.hide || body.unhide) && !isJosh && !(await herFlight(body.hide || body.unhide))) {
       return reply({ ok: false, error: "You can only change your own flights" }, 403);
     }

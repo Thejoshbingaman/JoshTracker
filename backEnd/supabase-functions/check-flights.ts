@@ -17,6 +17,7 @@ const PUSH_OPTIONS = { urgency: "high" as const, TTL: 12 * 3600 };
 
 const HOME_AIRPORTS = ["BWI", "MDT", "PHL"];
 const CITY: Record<string, string> = {
+  MSP: "Minneapolis", ONT: "Ontario", DTW: "Detroit", SFO: "San Francisco", JFK: "New York", MIA: "Miami",
   YYZ: "Toronto", YTZ: "Toronto", YUL: "Montreal", YVR: "Vancouver", YYC: "Calgary", YOW: "Ottawa", YEG: "Edmonton", YHZ: "Halifax", YWG: "Winnipeg", YQB: "Quebec City",
   BWI: "Baltimore", MDT: "Harrisburg", PHL: "Philadelphia", LAX: "Los Angeles",
   STL: "St. Louis", MDW: "Chicago", DEN: "Denver", DAL: "Dallas", HOU: "Houston",

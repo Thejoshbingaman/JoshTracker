@@ -84,7 +84,25 @@ function parseFlightEvent(event: any) {
   const originMatch = location.match(/([A-Z]{3})$/);
   const originCode = originMatch ? originMatch[1] : null;
 
-  return { flightNumber, originCode, date, summary };
+  return { flightNumber, originCode, date, summary, traveler: whoseEvent(event), organizer: event.organizer?.email || event.creator?.email || "" };
+}
+
+// ---------- Whose event is it? ----------
+// Arc's calendar is shared with Josh, so some of her trips show up in his calendar too.
+// An event organized or created by Arc's email is hers. Any other event organized by someone else is skipped.
+// If this guesses wrong, Josh fixes it in the app ("Arc's flight, not mine") and the sync remembers.
+let ARC_EMAIL = "";
+async function loadArcEmail() {
+  const adminId = Deno.env.get("ADMIN_USER_ID");
+  const { data } = await supabase.auth.admin.listUsers();
+  const arc = (data?.users || []).find((u: any) => u.id !== adminId && u.app_metadata?.role !== "family");
+  ARC_EMAIL = (arc?.email || "").toLowerCase();
+}
+function whoseEvent(event: any): "josh" | "arc" | "other" {
+  const emails = [event.organizer?.email, event.creator?.email].filter(Boolean).map((e: string) => e.toLowerCase());
+  if (ARC_EMAIL && emails.includes(ARC_EMAIL)) return "arc";
+  if (event.organizer && event.organizer.self === false && event.organizer.email && !/calendar\.google\.com$/.test(event.organizer.email)) return "other";
+  return "josh";
 }
 
 
@@ -169,9 +187,9 @@ async function lookupAndSave(flight: any) {
     // Backup: FlightAware (has every leg, from 2 days before the flight)
     const faRow = await lookupFlightAware(flight.flightNumber, flight.date, flight.originCode);
     if (faRow) {
-      const { error } = await supabase.from("flights").upsert({ ...faRow, traveler: "josh" }, { onConflict: "flightNumber,date,traveler" });
+      const { error } = await supabase.from("flights").upsert({ ...faRow, traveler: flight.traveler || "josh" }, { onConflict: "flightNumber,date,traveler" });
       if (error) return `${flight.flightNumber}: database error: ${error.message}`;
-      return `${flight.flightNumber}: saved (${faRow.origin} to ${faRow.destination}, from FlightAware)`;
+      return `${flight.flightNumber}: saved (${faRow.origin} to ${faRow.destination}, from FlightAware${flight.traveler === "arc" ? ", Arc's" : ""})`;
     }
     const from = segments.map((s: any) => `${s.departure.airport.iata}→${s.arrival.airport.iata}`).join(", ") || "nothing found";
     const daysAway = (Date.parse(`${flight.date}T12:00:00Z`) - Date.now()) / 86400000;
@@ -202,7 +220,7 @@ async function lookupAndSave(flight: any) {
       aircraft: seg.aircraft?.model || null,
       airline: seg.airline?.name || null,
       lastUpdatedUtc: seg.lastUpdatedUtc,
-      traveler: "josh",          // calendar flights are always Josh's
+      traveler: flight.traveler || "josh",   // Josh's, or Arc's when the event is from her calendar
     },
     { onConflict: "flightNumber,date,traveler" }
   );
@@ -210,7 +228,7 @@ async function lookupAndSave(flight: any) {
   if (error) {
     return `${flight.flightNumber}: database error: ${error.message}`;
   }
-  return `${flight.flightNumber}: saved (${seg.departure.airport.iata} to ${seg.arrival.airport.iata})`;
+  return `${flight.flightNumber}: saved (${seg.departure.airport.iata} to ${seg.arrival.airport.iata}${flight.traveler === "arc" ? ", Arc's" : ""})`;
 }
 
 // ================= HOTEL STAYS =================
@@ -294,7 +312,7 @@ async function geocode(query: string) {
 
 async function syncStays(events: any[]) {
   const results: string[] = [];
-  const stayEvents = events.filter((e: any) => /^Stay at /i.test(e.summary || ""));
+  const stayEvents = events.filter((e: any) => /^Stay at /i.test(e.summary || "") && whoseEvent(e) === "josh");   // only Josh's hotels
   const { data: saved } = await supabase.from("stays").select("event_id, address, lat, lon");
 
   for (const e of stayEvents) {
@@ -361,22 +379,31 @@ Deno.serve(async (req) => {
     const accessToken = await getGoogleAccessToken();
     const events = await getCalendarEvents(accessToken);
 
-    const parsed = events
+    await loadArcEmail();
+    const parsedAll = events
       .filter((e: any) => e.summary && e.summary.startsWith("Flight"))
       .map(parseFlightEvent);
+    // Someone else's events (not Josh's, not Arc's) are skipped
+    const skipped = parsedAll.filter((f: any) => f.traveler === "other");
+    const parsed = parsedAll.filter((f: any) => f.traveler !== "other");
 
     const flights = parsed.filter((f: any) => f.flightNumber && f.originCode && f.date);
     const unreadable = parsed.filter((f: any) => !(f.flightNumber && f.originCode && f.date));
 
     // Save API calls: a flight that is already saved and more than 2 days away
     // is skipped. It gets refreshed daily once it is within 2 days.
-    const { data: saved } = await supabase.from("flights").select("flightNumber, date, departureUtc").eq("traveler", "josh");
+    const { data: saved } = await supabase.from("flights").select("flightNumber, date, departureUtc, traveler, traveler_locked, manual");
     const results: string[] = [];
+    for (const s of skipped) results.push(`${s.flightNumber || s.summary}: skipped (someone else's calendar: ${s.organizer})`);
     for (const flight of flights) {
-      const match = (saved || []).find((r: any) =>
+      const near = (saved || []).filter((r: any) =>
         r.flightNumber === flight.flightNumber &&
         Math.abs(new Date(r.date).getTime() - new Date(flight.date).getTime()) <= 86400000
       );
+      // Fixed in the app ("Arc's flight, not mine"), or added by hand: keep whose it is
+      const fixed = near.find((r: any) => r.traveler_locked || r.manual);
+      if (fixed) flight.traveler = fixed.traveler || "josh";
+      const match = near.find((r: any) => (r.traveler || "josh") === flight.traveler);
       const farAway = match && new Date(match.departureUtc).getTime() - Date.now() > 2 * 86400000;
       if (farAway) {
         results.push(`${flight.flightNumber}: saved (up to date, no API call)`);
@@ -390,14 +417,15 @@ Deno.serve(async (req) => {
     // Flights added by hand in the app are never removed here.
     if (events.length > 0) {
       const lastStart = events[events.length - 1].start?.dateTime || events[events.length - 1].start?.date;
-      const { data: future } = await supabase.from("flights").select("id, flightNumber, date, departureUtc, manual")
-        .eq("traveler", "josh").gt("departureUtc", new Date(Date.now() + 30 * 60000).toISOString());
+      const { data: future } = await supabase.from("flights").select("id, flightNumber, date, departureUtc, manual, traveler, traveler_locked")
+        .gt("departureUtc", new Date(Date.now() + 30 * 60000).toISOString());
       for (const r of future || []) {
         if (r.manual) continue;
         if (lastStart && new Date(r.departureUtc).getTime() > new Date(lastStart).getTime() + 86400000) continue;
         const inCalendar = flights.some((f: any) =>
           f.flightNumber === r.flightNumber &&
-          Math.abs(new Date(r.date).getTime() - new Date(f.date).getTime()) <= 86400000);
+          Math.abs(new Date(r.date).getTime() - new Date(f.date).getTime()) <= 86400000 &&
+          (r.traveler_locked || f.traveler === (r.traveler || "josh")));   // a flight now known to be Arc's leaves Josh's list
         if (!inCalendar) {
           await supabase.from("flights").delete().eq("id", r.id);
           results.push(`${r.flightNumber}: saved (removed: no longer in the calendar)`);
@@ -422,7 +450,9 @@ Deno.serve(async (req) => {
     // Heartbeat for the watchdog: the daily sync finished
     await supabase.from("heartbeats").upsert({ name: "smart-processor", last_ok: new Date().toISOString(), detail: `${problems.length} problems` });
 
-    return Response.json({ ok: true, results, problems });
+    // Whose each flight event looks like (helps fix the "whose flight" guess)
+    const calendar = parsedAll.map((f: any) => ({ flight: f.flightNumber || f.summary, date: f.date, whose: f.traveler, organizer: f.organizer }));
+    return Response.json({ ok: true, results, problems, calendar });
   } catch (err) {
     await alertJosh("Daily sync failed: " + String(err));
     return Response.json({ ok: false, error: String(err) }, { status: 500 });

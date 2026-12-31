@@ -22,6 +22,7 @@ const CITY = {
   SLC: "Salt Lake City", CLE: "Cleveland", CMH: "Columbus", PIT: "Pittsburgh",
   IND: "Indianapolis", MKE: "Milwaukee", RDU: "Raleigh", CLT: "Charlotte",
   BOS: "Boston", LGA: "New York", DCA: "Washington", IAD: "Washington",
+  MSP: "Minneapolis", ONT: "Ontario", DTW: "Detroit", SFO: "San Francisco", JFK: "New York", MIA: "Miami",
   YYZ: "Toronto", YTZ: "Toronto", YUL: "Montreal", YVR: "Vancouver", YYC: "Calgary", YOW: "Ottawa", YEG: "Edmonton", YHZ: "Halifax", YWG: "Winnipeg", YQB: "Quebec City",
 };
 const city = (code) => CITY[code] || code;
@@ -674,8 +675,12 @@ async function callFn(name, body) {
 
 const canEditFlight = (f) => !isFamily && (isJoshMe() || travelerOf(f) === "arc");
 function flightToolsHtml(f) {
-  if (!canEditFlight(f)) return "";
+  if (isFamily) return "";
+  const arcs = travelerOf(f) === "arc";
+  const swap = `<button type="button" class="ghost small fl-swap" data-fl-swap="${f.id}" data-to="${arcs ? "josh" : "arc"}">${arcs ? `Josh's flight, not ${ARC_NAME}'s` : `${ARC_NAME}'s flight, not ${isJoshMe() ? "mine" : "Josh's"}`}</button>`;
+  if (!canEditFlight(f)) return `<div class="sheet-actions one">${swap}</div>`;
   return `
+    <div class="sheet-actions one">${swap}</div>
     <div class="sheet-actions">
       <button type="button" class="ghost small" data-fl-change="${f.id}">Change flight</button>
       <button type="button" class="ghost small fl-remove" data-fl-remove="${f.id}">Remove flight</button>
@@ -726,6 +731,21 @@ function openFlightForm(replaces = null) {
       ${old ? `<p class="sheet-note">${old.flightNumber} (${old.origin} → ${old.destination}) is removed when the new flight is saved. Alerts follow the new one.</p>` : `<p class="sheet-note">It's looked up like a calendar flight: times, map, and alerts. ${isJoshMe() ? `For ${ARC_NAME}'s flights, you get the alerts.` : "Josh gets the alerts."}</p>`}
     </form>`);
 }
+
+// "Arc's flight, not mine" (or the other way): fixes a flight the calendar gave to the wrong person
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-fl-swap]");
+  if (!b) return;
+  if (location.hash.startsWith("#demo")) { closeSheet(); eggToast("Preview: nothing changed"); return; }
+  b.disabled = true;
+  try {
+    await callFn("manage-flight", { setTraveler: b.dataset.flSwap, traveler: b.dataset.to });
+    closeSheet();
+    eggToast(b.dataset.to === "arc" ? `Moved to ${ARC_NAME}'s flights` : "Moved to Josh's flights");
+    lastTimelineHtml = "";
+    await loadFlights();
+  } catch (err) { b.disabled = false; eggToast(err.message); }
+});
 
 document.addEventListener("click", (e) => {      // "Mine" / "Arc's" in the add-a-flight form
   const b = e.target.closest("#fl-who [data-who]");

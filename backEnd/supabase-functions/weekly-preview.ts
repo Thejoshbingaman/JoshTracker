@@ -39,6 +39,7 @@ const CITY: Record<string, string> = {
   FLL: "Fort Lauderdale", MCI: "Kansas City", SAT: "San Antonio", SEA: "Seattle",
   CHS: "Charleston", GSP: "Greenville", CAE: "Columbia", MYR: "Myrtle Beach", RDU: "Raleigh", CLT: "Charlotte",
   ISP: "Long Island", LGA: "New York", EWR: "Newark", BOS: "Boston", PIT: "Pittsburgh", CLE: "Cleveland",
+  MSP: "Minneapolis", ONT: "Ontario", DTW: "Detroit", SFO: "San Francisco", JFK: "New York", MIA: "Miami",
   YYZ: "Toronto", YTZ: "Toronto", YUL: "Montreal", YVR: "Vancouver", YYC: "Calgary", YOW: "Ottawa", YEG: "Edmonton", YHZ: "Halifax", YWG: "Winnipeg", YQB: "Quebec City",
 };
 const city = (code: string) => CITY[code] || code;
